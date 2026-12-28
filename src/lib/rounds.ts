@@ -62,13 +62,13 @@ export function enemyRounds(scene:T.Scene) {
   p.aura.scale.setScalar(radius*6);
 
  }
- function launch(from:T.Vector3,to:T.Vector3,danger:boolean) {
+ function launch(from:T.Vector3,to:T.Vector3,danger:boolean,age=0) {
   const p=danger?hot:pool.find(r=>!r.danger&&!r.group.visible);
   if(!p||p.group.visible)return;
   p.start.copy(from);p.end.copy(to);
   p.distance=from.distanceTo(to);
   p.tail.quaternion.setFromUnitVectors(up,direction.subVectors(to,from).normalize());
-  p.age=0;p.group.visible=true;
+  p.age=age;p.group.visible=true;
   place(p);
  }
  function advance(dt:number) {

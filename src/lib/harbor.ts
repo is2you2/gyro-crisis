@@ -138,7 +138,7 @@ export function harbor(canvas:HTMLCanvasElement){
   add(dark,0,1.31,.5,.1,.29,.13);
   scene.add(g);return g;
  }
- const allyPose=motion(),ally=soldier(true);ally.rotation.y=Math.PI;
+ const squad=Array.from({length:4},()=>({model:soldier(true),pose:motion()}));
  const targets=Array.from({length:5},()=>{
   const model=soldier(false);
 
@@ -150,7 +150,7 @@ export function harbor(canvas:HTMLCanvasElement){
  if(context)loadPort().then(loaded=>{
   if(disposed){loaded.dispose();return}
   port=loaded;scene.add(port.group);fallback.visible=false;
-  port.equip(ally,allyPose,1);
+  squad.forEach(({model,pose},i)=>loaded.equip(model,pose,(i+1) as 1|2|3|4));
   for(const {model,pose} of targets)port.equip(model,pose);
  }).catch(error=>console.error('Harbor asset load failed',error));
  function resize(){
@@ -161,7 +161,7 @@ export function harbor(canvas:HTMLCanvasElement){
   renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
  }
  resize();window.addEventListener('resize',resize);
- return {get rigged(){return !!port},rounds,fx,renderer,scene,camera,targets,ally,allyPose,update(dt:number){port?.update(camera,dt);fx.step(dt)},dispose(){
+ return {get rigged(){return !!port},rounds,fx,renderer,scene,camera,targets,squad,update(dt:number){port?.update(camera,dt);fx.step(dt)},dispose(){
   disposed=true;rounds.dispose();fx.dispose();port?.dispose();
   window.removeEventListener('resize',resize);
   scene.traverse(m=>{if(m instanceof T.Mesh)m.geometry.dispose()});

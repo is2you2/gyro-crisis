@@ -33,7 +33,7 @@ export function elevation(stage:number,index:number){
  return 0;
 }
 for(let stage=0;stage<stops.length;stage++){
- for(const [x,depth,scale,height] of [...lanes[stage].map(([x,d],i)=>[x,d,1.19,elevation(stage,i)]),[0,1.17,1.58],[-2.03,3.95,1.23]]){
+ for(const [x,depth,scale,height] of [...lanes[stage].map(([x,d],i)=>[x,d,1.19,elevation(stage,i)]),[0,1.17,1.58],[-3,1.17,1.58],[3,1.17,1.58],[-2.03,3.95,1.23]]){
   const p=relativeToStop(stage,x,-depth);
   placements.barrier.push([p.x,p.z,stops[stage].yaw,scale,height]);
  }
