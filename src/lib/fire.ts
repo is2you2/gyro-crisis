@@ -13,12 +13,12 @@ export function fireEffects(scene:T.Scene){
  let index=0;
  const cursor=new T.Object3D(),forward=new T.Vector3(0,0,1);
  const velocity=new T.Vector3();
- function streak(from:T.Vector3,to:T.Vector3,hot:boolean){
+ function streak(from:T.Vector3,to:T.Vector3){
   const p=pool[index++%capacity];
-  p.age=0;p.ttl=hot?.22:.095;
+  p.age=0;p.ttl=.095;
   p.from.copy(from);p.velocity.subVectors(to,from).divideScalar(p.ttl);
-  p.width=hot?.045:.017;p.length=hot?.73:.48;p.gravity=0;
-  p.color.setHex(hot?0xff5120:0xffde82);
+  p.width=.017;p.length=.48;p.gravity=0;
+  p.color.setHex(0xffde82);
  }
  function sparks(at:T.Vector3){
   for(let i=0;i<10;i++){

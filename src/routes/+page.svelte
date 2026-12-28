@@ -1,6 +1,7 @@
 <script lang="ts">
  import {onMount} from 'svelte';
  import {Quaternion,Euler,Vector3,Vector2,Raycaster} from 'three';
+ import {dangerFlight} from '#lib/rounds.js';
  import {effects} from "#lib/audio.js";
  import {ease,motion} from "#lib/combat.js";
  import {elevation,lanes,stops,relativeToStop} from '#lib/port.js';
@@ -50,7 +51,7 @@
   life=3;score=stage=0;next();
  }
  function next(){
-  held.clear();center();elapsed=reload=0;attack=4;timer=45;ammo=12;attacker=-1;lastStep=0;
+  game.rounds.clear();held.clear();center();elapsed=reload=0;attack=4;timer=45;ammo=12;attacker=-1;lastStep=0;
   for(const t of game.targets){t.dead=false;t.model.visible=true;t.model.rotation.x=0;Object.assign(t.pose,motion())}
   phase='play';covered=inverse;
  }
@@ -81,7 +82,12 @@
   confirmed=true;confirmTime=.14;
   game.targets[chosen].dead=true;sound?.hit();score+=100;
   if(attacker===chosen){attacker=-1;attack=elapsed+3}
-  if(game.targets.every(t=>t.dead)){phase='move';move=0;covered=false;held.clear()}
+  finishWave();
+ }
+ function finishWave(){
+  if(life>0&&!game.rounds.incoming&&game.targets.every(t=>t.dead)){
+   game.rounds.clear();phase='move';move=0;covered=false;held.clear();
+  }
  }
  function stance(){
   const incoming=inverse!==!!held.size;
@@ -114,11 +120,11 @@
  }
  function damage(){
   life--;hit=true;shock=1;sound?.impact();setTimeout(()=>hit=false,250);
-  if(!life)phase='over';
+  if(!life){phase='over';game.rounds.clear()}
  }
  function frame(now:number){
   const dt=Math.min(.1,(now-last)/1000);last=now;
-  const {targets,renderer,scene,camera,ally,fx}=game;
+  const {targets,renderer,scene,camera,ally,fx,rounds}=game;
   confirmTime-=dt;if(confirmTime<=0)confirmed=false;
   if(phase==='play'){
    elapsed+=dt;timer-=dt;
@@ -127,24 +133,28 @@
     reload+=dt;
     if(reload>=.52){ammo=12;sound?.load()}
    }
-   if(elapsed>attack-1.25&&attacker<0){
-    attacker=targets.findIndex(t=>!t.dead&&!t.down&&t.model.visible&&!t.pose.stride);
-    if(attacker>=0)tone(900)
+   if(rounds.advance(dt)){
+    if(covered){
+     const impact=relativeToStop(stage,.1,-.86);impact.y=1.14;
+     fx.sparks(impact);sound?.distant();
+    }else if(life>0)damage();
+    finishWave();
    }
-   if(attacker>=0&&elapsed>=attack-.22&&elapsed-dt<attack-.22){
-    const shooter=targets[attacker].pose;
-    shooter.kick=1;
-    const destination=relativeToStop(stage,0,-.81);destination.y=covered?1.06:1.7;
-    fx.streak(shooter.muzzle,destination,true);sound?.distant();
-   }
-   if(elapsed>=attack){
-    if(attacker>=0){
-     if(covered){
-      const impact=relativeToStop(stage,.1,-.86);impact.y=1.14;fx.sparks(impact);
-     }
-     if(!covered&&life>0)damage();
+   if(phase==='play'&&!rounds.incoming){
+    if(elapsed>=attack-dangerFlight-.65&&attacker<0){
+     attacker=targets.findIndex(t=>!t.dead&&!t.down&&t.model.visible&&!t.pose.stride);
+     if(attacker>=0)tone(900);
     }
-    attacker=-1;attack=elapsed+2.8-stage*.32;
+    if(attacker>=0&&elapsed>=attack-dangerFlight){
+     const shooter=targets[attacker].pose;
+     shooter.kick=1;
+     const destination=relativeToStop(stage,0,-1.38);
+     destination.y=1.62;
+     rounds.launch(shooter.muzzle,destination,true);
+     sound?.distant();
+     attacker=-1;
+     attack=elapsed+dangerFlight+2.8-stage*.32;
+    }
    }
   }
   if(phase==='move'){
@@ -202,10 +212,10 @@
    pose.duck=Math.max(0,Math.min(1,pose.duck+(retreat?3.9:-3.25)*dt));
    pose.windup=i===attacker?.58+.4*Math.sin(elapsed*27):0;
    pose.kick=Math.max(0,pose.kick-6*dt);
-   if(!dead&&!retreat&&age>1&&cycle>1.95&&cycle-dt<=1.95&&phase==='play'){
+   if(!dead&&!retreat&&i!==attacker&&age>1&&cycle>1.95&&cycle-dt<=1.95&&phase==='play'){
     pose.kick=1;sound?.distant();
-    const miss=relativeToStop(stage,pose.side*1.6,-.4);miss.y=1.15;
-    fx.streak(pose.muzzle,miss,false);
+    const miss=relativeToStop(stage,pose.side*1.28,-.95);miss.y=1.15;
+    rounds.launch(pose.muzzle,miss,false);
    }
    const offset=(1-entry)*pose.side*.83;
    const distance=depth+.9+(1-entry)*2.45;
@@ -215,6 +225,10 @@
    model.rotateX(-1.4*fall);
    model.rotateZ(pose.side*.39*fall);
    model.position.y=elevation(stage,i)+fall*.14;
+   // Simple fallback rigs have no animated weapon attachment.
+   if(!game.rigged){
+    pose.muzzle.set(0,1.43,.91).applyQuaternion(model.quaternion).add(model.position);
+   }
    target.down=!model.visible||pose.duck>.76;
    if(i===attacker){
     const mark=model.position.clone();mark.y+=2;
@@ -231,7 +245,7 @@
   buddy.kick=Math.max(0,buddy.kick-7*dt);
   if(phase==='play'&&!hiding&&elapsed%1.34<dt){buddy.kick=1;sound?.distant();
    const impact=relativeToStop(stage,-.34,-lanes[stage][2][1]+.32);
-   impact.y=.67;fx.streak(buddy.muzzle,impact,false)}
+   impact.y=.67;fx.streak(buddy.muzzle,impact)}
   // The partner veers around the outer edge of the barricade on departure.
   const shift=-2.03-1.66*ease(t*14)*(1-ease((t-.32)*3)),lead=3.02;
   ally.position.set(x+Math.cos(heading)*shift-Math.sin(heading)*lead,0,z-Math.sin(heading)*shift-Math.cos(heading)*lead);

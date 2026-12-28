@@ -1,3 +1,4 @@
+import {enemyRounds} from './rounds.js';
 import {fireEffects} from './fire.js';
 import {motion} from './combat.js';
 import {loadPort,placements,stops,relativeToStop} from './port.js';
@@ -143,7 +144,7 @@ export function harbor(canvas:HTMLCanvasElement){
 
   return {model,pose:motion(),dead:false,down:false};
  });
- const fx=fireEffects(scene);
+ const fx=fireEffects(scene),rounds=enemyRounds(scene);
  let disposed=false;
  let port:Awaited<ReturnType<typeof loadPort>>|undefined;
  if(context)loadPort().then(loaded=>{
@@ -160,8 +161,8 @@ export function harbor(canvas:HTMLCanvasElement){
   renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
  }
  resize();window.addEventListener('resize',resize);
- return {fx,renderer,scene,camera,targets,ally,allyPose,update(dt:number){port?.update(camera,dt);fx.step(dt)},dispose(){
-  disposed=true;fx.dispose();port?.dispose();
+ return {get rigged(){return !!port},rounds,fx,renderer,scene,camera,targets,ally,allyPose,update(dt:number){port?.update(camera,dt);fx.step(dt)},dispose(){
+  disposed=true;rounds.dispose();fx.dispose();port?.dispose();
   window.removeEventListener('resize',resize);
   scene.traverse(m=>{if(m instanceof T.Mesh)m.geometry.dispose()});
   materials.forEach(m=>m.dispose());if(renderer instanceof T.WebGLRenderer)renderer.dispose();else renderer.domElement.remove();
