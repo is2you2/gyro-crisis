@@ -1,6 +1,7 @@
 <script lang="ts">
  import {onMount} from 'svelte';
  import {Quaternion,Euler,Vector3,Vector2,Raycaster} from 'three';
+ import {stops,relativeToStop} from '#lib/port.js';
  import {harbor} from '#lib/harbor.js';
  let canvas:HTMLCanvasElement, game:ReturnType<typeof harbor>;
  let phase=$state('ready'),stage=$state(0),life=$state(3),ammo=$state(12),score=$state(0);
@@ -121,8 +122,10 @@
    }
   }
   const t=phase==='move'&&stage<2?Math.max(0,(move-.45)/1.95):0;
-  const z=8-stage*12-12*t*t*(3-2*t);
-  camera.position.set(0,2.05,z);
+  const progress=t*t*(3-2*t);
+  const a=stops[stage],b=stops[Math.min(2,stage+1)];
+  const heading=a.yaw+(b.yaw-a.yaw)*progress;
+  camera.position.set(a.x+(b.x-a.x)*progress,2.05+.48*Math.sin(Math.PI*progress),a.z+(b.z-a.z)*progress);
   let yaw=0,pitch=0;
   if(touch&&phase==='play'){
    if(gyro){
@@ -132,17 +135,21 @@
    cx=cy=50;
   }
   const limit=(v:number,n:number)=>Math.max(-n,Math.min(n,v*gain));
-  const q=new Quaternion().setFromEuler(new Euler(-.095+limit(pitch,.4),limit(yaw,.72),0,'YXZ'));
+  const q=new Quaternion().setFromEuler(new Euler(-.095+limit(pitch,.4),heading+limit(yaw,.72),0,'YXZ'));
   camera.quaternion.slerp(q,1-Math.exp(-dt*(phase==='move'?10:32)));
   targets.forEach((target,i)=>{
    const {model,x,dead}=target;
    target.down=i!==attacker&&(elapsed+i*1.1)%4.6>3.5;
-   model.position.set(x,dead?0:target.down?-1:Math.sin(now*.004+i)*.025,-stage*12-(x===0?2:0)-.62);
+   model.position.copy(relativeToStop(stage,x,x===0?-10.62:-8.62));
+   model.rotation.y=a.yaw-Math.atan2(x,8);
+   model.position.y=dead?0:target.down?-1.15:Math.sin(now*.004+i)*.025;
    if(dead)model.rotation.x=Math.max(-1.55,model.rotation.x-dt*6);
    model.scale.setScalar(i===attacker&&!dead?1.06:1);
   });
-  ally.position.set(-2.35,Math.sin(now*.007)*.04,z-4);
-  ally.rotation.y=Math.PI+Math.sin(now*.002)*.32;
+  ally.position.copy(camera.position).add(new Vector3(-2.35,0,-4).applyAxisAngle(new Vector3(0,1,0),heading));
+  ally.position.y=Math.sin(now*.007)*.04;
+  ally.rotation.y=heading+Math.PI+Math.sin(now*.002)*.32;
+  game.update(dt,phase==='move');
   renderer.render(scene,camera);
  }
  onMount(()=>{

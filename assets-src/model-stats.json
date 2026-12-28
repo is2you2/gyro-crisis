@@ -1,0 +1,135 @@
+{
+  "player": {
+    "path": "Meshy_AI_Blue_Soldier_Rigged_20261228_animate.glb",
+    "count": 10000,
+    "levels": [
+      {
+        "triangles": 10000,
+        "vertices": 11779,
+        "error": 0
+      },
+      {
+        "triangles": 6100,
+        "vertices": 8625,
+        "error": 0.0050708334892988205
+      },
+      {
+        "triangles": 4300,
+        "vertices": 6974,
+        "error": 0.012946520000696182
+      }
+    ],
+    "bytes": 3374732,
+    "animations": [
+      "Running",
+      "Walking",
+      "Side_Shot"
+    ],
+    "joints": 43,
+    "warnings": 6
+  },
+  "enemy": {
+    "path": "Meshy_AI_Red_Enemy_Rigged_20261228_animate.glb",
+    "count": 10000,
+    "levels": [
+      {
+        "triangles": 10000,
+        "vertices": 11764,
+        "error": 0
+      },
+      {
+        "triangles": 6100,
+        "vertices": 8676,
+        "error": 0.005246405955404043
+      },
+      {
+        "triangles": 4300,
+        "vertices": 7001,
+        "error": 0.013730507344007492
+      }
+    ],
+    "bytes": 2926408,
+    "animations": [
+      "Running",
+      "Walking"
+    ],
+    "joints": 53,
+    "warnings": 6
+  },
+  "barrier": {
+    "path": "Meshy_AI_Concrete_Jersey_Barrier_20261228_image-to-3d-texture.glb",
+    "count": 665918,
+    "levels": [
+      {
+        "triangles": 1600,
+        "vertices": 1492,
+        "error": 0.0038736516144126654
+      },
+      {
+        "triangles": 450,
+        "vertices": 589,
+        "error": 0.009346582926809788
+      }
+    ],
+    "bytes": 291420,
+    "animations": [],
+    "warnings": 2
+  },
+  "cargo": {
+    "path": "Meshy_AI_Cargo_Container_Stack_20261228_image-to-3d-texture.glb",
+    "count": 3330480,
+    "levels": [
+      {
+        "triangles": 10496,
+        "vertices": 8872,
+        "error": 0.004366657696664333
+      },
+      {
+        "triangles": 3188,
+        "vertices": 2703,
+        "error": 0.009910523891448975
+      }
+    ],
+    "bytes": 1140004,
+    "animations": [],
+    "warnings": 2
+  },
+  "crane": {
+    "path": "Meshy_AI_Seaport_Gantry_Crane_20261228_image-to-3d-texture.glb",
+    "count": 2955910,
+    "levels": [
+      {
+        "triangles": 23858,
+        "vertices": 20794,
+        "error": 0.002326143207028508
+      },
+      {
+        "triangles": 7736,
+        "vertices": 6858,
+        "error": 0.004679130390286446
+      }
+    ],
+    "bytes": 2095772,
+    "animations": [],
+    "warnings": 2
+  },
+  "warehouse": {
+    "path": "Meshy_AI_Harbor_Warehouse_Building_20261228_image-to-3d-texture.glb",
+    "count": 4415970,
+    "levels": [
+      {
+        "triangles": 33992,
+        "vertices": 27198,
+        "error": 0.002013209043070674
+      },
+      {
+        "triangles": 10856,
+        "vertices": 9355,
+        "error": 0.004474261309951544
+      }
+    ],
+    "bytes": 3564768,
+    "animations": [],
+    "warnings": 2
+  }
+}

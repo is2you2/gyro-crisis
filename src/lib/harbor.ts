@@ -1,3 +1,4 @@
+import {loadPort,placements,stops,relativeToStop} from './port.js';
 import { SVGRenderer } from 'three/examples/jsm/renderers/SVGRenderer.js';
 import * as T from 'three';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -24,53 +25,42 @@ export function harbor(canvas:HTMLCanvasElement){
  }
  const world=new T.Group(), yellow=0xf5aa23, dark=0x172233;
  const block=part.bind(null,world);
- block(0x697480,0,-.11,-20,44,.2,70);
- block(0x258eaf,0,-.4,-52,170,.3,80);
- for(let i=0;i<65;i++){
-  const x=i%2? -1:1,z=9-i;
-  block(yellow,x*2,0,z,.09,.01,1.7);
-  block(0x505e66,0,-.003,z,33,.01,.02);
-  if(i%4===0)block(0xe6dfc2,0,0,z,.13,.01,1.8);
- }
- for(const s of [-1,1]){
-  for(let i=0;i<8;i++){
-   const x=s*(7.4+i%3),z=7-6.3*i;
-   for(let j=0;j<1+(i%3===1?1:0);j++){
-    const y=1.31+j*2.65,c=[0x146880,0xe05529,0x285282,0xb53524][(i+j+(s+1)/2)%4];
-    block(c,x,y,z,3,2.6,6);
-    for(let k=-14;k<=14;k++)block(c,x-s*1.51,y,z+k*.2,.09,2.4,.084);
-    for(const a of [-1,1]){
-     block(0x83939a,x+a*.75,y,z+3.04,.06,2.48,.07);
-     block(dark,x,y+a*1.26,z,3.08,.09,6.1);
-    }
-    block(0xffefcf,x+.28,y+.6,z+3.02,.4,.25,.05);
-   }
-  }
-  for(let i=0;i<3;i++){
-   const x=s*(7+i*6),z=-31-i*6;
-   for(const a of [-1,1]){
-    block(yellow,x+a*3,6,z,.56,12,.7).rotation.z=a*.13;
-    block(dark,x+a*3.7,.5,z,1.2,1,2);
-    block(dark,x+a*3,15,z,.06,10,.06).rotation.z=-a*.72;
-   }
-   block(yellow,x,12,z,14,.75,1);
-   block(yellow,x,15,z,.57,6,1);
-   for(let j=-6;j<7;j++)block(dark,x+j,12.76,z,.04,.8,.04);
-   block(dark,x,13.15,z,14,.04,.04);
-   block(dark,x+4,9,z,.08,6,.08);
-   block(yellow,x+4,6,z,2,.4,.6);
-  }
- }
  const positions=[-4,-2,0,2,4];
- for(let stage=0;stage<3;stage++){
+ block(0x258eaf,0,-1.4,-25,180,.2,170);
+ block(0x777e82,6,-.6,-5,42,1.18,36);
+ block(0x777e82,16,-.6,-34,22,1.18,22);
+ block(0x777e82,-7,-.6,-30,16,1.18,14);
+ block(0x777e82,4,-.6,-36,6,1.18,5);
+ part(scene,0x777e82,-7,-.6,-44,24,1.18,24,new T.CylinderGeometry(.5,.5,1,48));
+ for(let i=0;i<3;i++){
+  for(const x of [-2.6,2.6]){
+   const p=relativeToStop(i,x,-6);
+   block(yellow,p.x,0,p.z,.09,.01,12).rotation.y=stops[i].yaw;
+  }
   for(const x of positions){
-   const z=-stage*12+(x===0?-2:0);
-   block(0xb9b4a5,x,.46,z,1.68,.92,.6);
-   block(0x888b89,x,.14,z,1.79,.28,.83);
-   for(let i=-2;i<=2;i++)block(i%2?yellow:dark,x+i*.29,.77,z+.31,.28,.19,.03).rotation.z=-.3;
-   block(0x475565,x-.25,0,z,2.25,.012,1.3);
+   const p=relativeToStop(i,x,x===0?-10:-8);
+   block(0x475565,p.x,0,p.z,2.1,.012,.84).rotation.y=stops[i].yaw;
   }
  }
+ for(let i=-14;i<27;i+=4)block(0x626969,i,-.006,-5,.028,.01,36);
+ for(const id of ['cargo','warehouse','crane'] as const){
+  const [width,depth]={cargo:[6,3.5],warehouse:[18,21],crane:[7,6]}[id];
+  for(const [x,z,yaw] of placements[id]){
+   block(0x495461,x-.28,.001,z-.22,width,.015,depth).rotation.y=yaw;
+  }
+ }
+ const fallback=new T.Group();scene.add(fallback);
+ for(let i=0;i<3;i++)for(const x of positions){
+  const p=relativeToStop(i,x,x===0?-10:-8);
+  part(fallback,0xb9b4a5,p.x,.46,p.z,1.85,.92,.6).rotation.y=stops[i].yaw;
+ }
+ for(const [x,z,yaw] of placements.cargo)
+  part(fallback,0x146880,x,2.6,z,5.6,5.2,3).rotation.y=yaw;
+ for(const [x,z,yaw] of placements.crane){
+  part(fallback,yellow,x,6,z,1,12,1);
+  part(fallback,yellow,x,12,z,18,.7,1).rotation.y=yaw;
+ }
+ part(fallback,0x285282,15,4,-33,17,8,20);
  // Batch the static port by material.
  world.updateMatrixWorld();
  const batches=new Map<T.Material,T.BufferGeometry[]>();
@@ -107,6 +97,14 @@ export function harbor(canvas:HTMLCanvasElement){
   model.rotation.y=-Math.atan2(x,8);
   return {model,x,dead:false,down:false};
  });
+ let disposed=false;
+ let port:Awaited<ReturnType<typeof loadPort>>|undefined;
+ if(context)loadPort().then(loaded=>{
+  if(disposed){loaded.dispose();return}
+  port=loaded;scene.add(port.group);fallback.visible=false;
+  port.equip(ally,1);
+  for(const {model} of targets)port.equip(model);
+ }).catch(error=>console.error('Harbor asset load failed',error));
  function resize(){
   camera.aspect=canvas.clientWidth/canvas.clientHeight;
   camera.fov=Math.max(44,2*Math.atan(.82/camera.aspect)*180/Math.PI);
@@ -115,7 +113,8 @@ export function harbor(canvas:HTMLCanvasElement){
   renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
  }
  resize();window.addEventListener('resize',resize);
- return {renderer,scene,camera,targets,ally,dispose(){
+ return {renderer,scene,camera,targets,ally,update(dt:number,moving:boolean){port?.update(camera,dt,moving)},dispose(){
+  disposed=true;port?.dispose();
   window.removeEventListener('resize',resize);
   scene.traverse(m=>{if(m instanceof T.Mesh)m.geometry.dispose()});
   materials.forEach(m=>m.dispose());if(renderer instanceof T.WebGLRenderer)renderer.dispose();else renderer.domElement.remove();
