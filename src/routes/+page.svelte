@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Party } from '#lib/party.js';
+	import { Party, type Role } from '#lib/party.js';
 	import type { ConnectionState } from '#lib/session.js';
 	import { initial, fire, tick, startMatch, setCover, offsets, spot, type Match } from '#lib/match.js';
 	import { onMount } from 'svelte';
@@ -86,7 +86,11 @@
 	function localSensor(e: DeviceOrientationEvent) {
 		sensor(e);
 	}
-	async function start() {
+	async function start(code?: string) {
+		const proceed = () => {
+			if (code) party.input({ type: 'pair', pin: code });
+			else startRound();
+		};
 		touch = matchMedia('(pointer:coarse)').matches;
 		audio ??= new AudioContext();
 		void audio.resume();
@@ -96,7 +100,7 @@
 				if (party.session.api) {
 					const { status } = await party.session.api.sensors.start();
 					if (status === 'prompt' || status === 'granted') {
-						startRound();
+						proceed();
 						return;
 					}
 				}
@@ -109,7 +113,7 @@
 				gyro = false;
 			}
 		}
-		startRound();
+		proceed();
 	}
 	let party: Party;
 	let status = $state<ConnectionState>('offline'),
@@ -124,8 +128,31 @@
 		watch = $state(false);
 	let roster = $state(initial().players);
 	let labels = $state<{ name: string; x: number; y: number }[]>([]);
+	let role = $state<Role>('solo'),
+		pairing = $state(false),
+		pin = $state(''),
+		link = $state(''),
+		pairQr = $state('');
+	let expiry: ReturnType<typeof setTimeout>;
+	function closePair() {
+		clearTimeout(expiry);
+		if (pairing && slot >= 0 && role === 'solo') party.input({ type: 'cancel-ticket' });
+		pairing = false;
+		pin = link = pairQr = '';
+	}
+	function requestTicket() {
+		pin = link = pairQr = '';
+		party.input({ type: 'request-ticket' });
+	}
+	function openPair() {
+		panel = false;
+		notice = '';
+		pairing = true;
+		resetInput();
+		if (slot >= 0) requestTicket();
+	}
 	let preview = $derived(guest && slot < 0 && !watch);
-	let spectator = $derived(slot < 0 || !life);
+	let spectator = $derived(role === 'pc' || slot < 0 || !life);
 	let inMission = $derived(phase === 'play' || phase === 'move');
 	let view = $derived(
 		slot >= 0 && life
@@ -168,13 +195,41 @@
 	}
 	function setup() {
 		party = new Party({
+			ticket: (code, url) => {
+				if (!pairing) return;
+				pin = code;
+				link = url;
+				clearTimeout(expiry);
+				expiry = setTimeout(() => {
+					pin = '';
+				}, 120000);
+				void party.session.api?.qr
+					.svg(url)
+					.then((svg) => {
+						if (link === url) pairQr = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+					})
+					.catch(() => {});
+			},
+			role: (next) => {
+				if (role === next) return;
+				role = next;
+				closePair();
+				held.clear();
+				center();
+				const player = party.state.players[slot];
+				covered = player?.cover ?? false;
+				if (next === 'phone' && player) inverse = player.inverse;
+			},
 			status: (state, message) => {
 				status = state;
 				canReconnect = !!party.session.api;
 				notice = message ?? '';
 				guest = party.session.guest && state !== 'failed' && state !== 'offline';
 				if (guest && !received) slot = -1;
-				if (state === 'failed' || state === 'offline') panel = false;
+				if (state === 'failed' || state === 'offline') {
+					panel = false;
+					closePair();
+				}
 				if (!guest && party.session.guest) {
 					party.state = initial();
 					slot = 0;
@@ -197,9 +252,9 @@
 		});
 		void party.session.connect();
 	}
-	async function copyLink() {
+	async function copyLink(url = invitation) {
 		try {
-			await navigator.clipboard.writeText(invitation);
+			await navigator.clipboard.writeText(url);
 			notice = '초대 링크를 복사했습니다';
 		} catch {
 			notice = '링크를 선택해서 복사하세요';
@@ -220,6 +275,7 @@
 		if (
 			focus ||
 			panel ||
+			pairing ||
 			spectator ||
 			phase !== 'play' ||
 			covered ||
@@ -247,7 +303,7 @@
 		else setCover(party.state, 0, covered);
 	}
 	function pointer(e: PointerEvent) {
-		if (phase !== 'play' || spectator || focus || panel) return;
+		if (phase !== 'play' || spectator || focus || panel || pairing) return;
 		canvas.setPointerCapture(e.pointerId);
 		if (e.pointerType === 'mouse') {
 			aim(e);
@@ -282,7 +338,7 @@
 		stance();
 	}
 	function key(e: KeyboardEvent) {
-		if (focus || panel) return;
+		if (focus || panel || pairing) return;
 		if (e.key === 'Enter' && e.type === 'keydown') {
 			if (
 				(status !== 'hosting' && status !== 'connected') ||
@@ -337,6 +393,7 @@
 			covered = s.players[slot]?.cover ?? false;
 			if (!guest && !newSector && s.phase === 'play') stance();
 		}
+		if (role === 'phone' && s.players[slot]) inverse = s.players[slot].inverse;
 		phase = s.phase;
 		stage = s.stage;
 		wave = s.waves > 1 ? 'WAVE ' + (s.wave + 1) + ' / ' + s.waves : '';
@@ -475,7 +532,18 @@
 				'YXZ',
 			),
 		);
-		camera.quaternion.slerp(q, 1 - Math.exp(-dt * (traveling ? 15 : 36)));
+		if (role === 'pc' && inMission) {
+			const reverse = !traveling && Math.floor(elapsed / 6) % 2 === 1;
+			const side = 3.4 * Math.sin(now * 0.00038),
+				depth = reverse ? -9 : 2.4;
+			camera.position.set(
+				x + Math.cos(heading) * side + Math.sin(heading) * depth,
+				reverse ? 2.3 : 5.2,
+				z - Math.sin(heading) * side + Math.cos(heading) * depth,
+			);
+			const target = reverse ? 2.7 : 6;
+			camera.lookAt(x - Math.sin(heading) * target, 1, z - Math.cos(heading) * target);
+		} else camera.quaternion.slerp(q, 1 - Math.exp(-dt * (traveling ? 15 : 36)));
 		camera.updateMatrixWorld();
 		targets.forEach((target, i) => {
 			const { model, pose } = target;
@@ -539,7 +607,7 @@
 		for (const [i, { model, pose: buddy }] of game.squad.entries()) {
 			const member = s.players[i],
 				ai = !member.active || !member.life;
-			model.visible = i !== view && (member.used || i === 1);
+			model.visible = (role === 'pc' || i !== view) && (member.used || i === 1);
 			if (!model.visible) continue;
 			buddy.time = now * 0.001;
 			buddy.stride = ease(t * 7) * ease((1 - t) * 7);
@@ -608,6 +676,7 @@
 		window.addEventListener('blur', reset);
 		return () => {
 			document.removeEventListener('visibilitychange', resume);
+			clearTimeout(expiry);
 			party.session.dispose();
 			window.removeEventListener('blur', reset);
 			window.removeEventListener('deviceorientation', localSensor);
@@ -719,7 +788,7 @@
 				<button
 					disabled={guest &&
 						(status !== 'connected' || !received || roster[selection].active || !roster[selection].life)}
-					onclick={start}
+					onclick={() => start()}
 				>
 					{guest
 						? inMission
@@ -748,8 +817,18 @@
 {/if}
 {#if status === 'hosting' || status === 'connected'}
 	<div class={['online', { battle: inMission && !preview }]}>
+		{#if role === 'solo'}
+			<button disabled={guest && !received} onclick={openPair}>
+				{slot < 0 ? '코드 입력' : '휴대폰 연결'}
+			</button>
+		{:else}
+			<button onclick={() => party.input({ type: 'unpair' })}>
+				{role === 'pc' ? 'PC 조작 복귀' : '연결 해제'}
+			</button>
+		{/if}
 		{#if invitation}<button
 				onclick={() => {
+					closePair();
 					panel = !panel;
 					resetInput();
 				}}
@@ -760,7 +839,44 @@
 				{guest ? '나가기' : '방 닫기'}
 			</button>{/if}
 	</div>
-	{#if panel && invitation}
+	{#if pairing}
+		<aside class="pair">
+			{#if slot >= 0}
+				<small>P{slot + 1}　/　휴대폰 연결</small>
+				{#if pairQr}<img src={pairQr} alt="컨트롤러 참가 QR 코드" />{/if}
+				휴대폰에서 QR을 열고 ‘코드 입력’을 선택하세요.
+				{#if pin}<output>{pin}</output>2분 동안 한 번만 사용 가능
+				{:else if link}코드 만료{:else}코드 요청 중…{/if}
+				{#if link}<div>
+						<button onclick={() => copyLink(link)}>링크 복사</button>
+						<button class="dark" onclick={requestTicket}>재발급</button>
+					</div>{/if}
+			{:else}
+				<small>모바일 컨트롤러</small>
+				PC의 ‘휴대폰 연결’에 표시된 숫자 6자리를 입력하세요.
+				<form
+					onsubmit={(e) => {
+						e.preventDefault();
+						notice = '';
+						void start(pin);
+					}}
+				>
+					<input
+						aria-label="연결 코드"
+						required
+						pattern={'[0-9]{6}'}
+						inputmode="numeric"
+						maxlength="6"
+						placeholder="000000"
+						bind:value={pin}
+					/>
+					<button type="submit">연결하기</button>
+				</form>
+			{/if}
+			{notice}
+			<button class="dark" onclick={closePair}>닫기</button>
+		</aside>
+	{:else if panel && invitation}
 		<aside>
 			<small>EMBER　/　협동 작전</small>
 			{#if qr}<img src={qr} alt="참가 QR 코드" />{/if}
@@ -771,7 +887,7 @@
 				onclick={(e) => e.currentTarget.select()}
 			/>
 			<div>
-				<button onclick={copyLink}>링크 복사</button>
+				<button onclick={() => copyLink()}>링크 복사</button>
 				<button class="dark" onclick={() => (panel = false)}>닫기</button>
 			</div>
 			{notice}
@@ -1050,6 +1166,29 @@
 		width: min(290px, 78vw);
 		max-height: 73dvh;
 		overflow: auto;
+	}
+	.pair {
+		font-size: 14px;
+		line-height: 1.45;
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.pair output,
+	.pair input {
+		font: bold 26px monospace;
+		letter-spacing: 5px;
+		text-align: center;
+		color: #ffcc45;
+	}
+	.pair form {
+		display: grid;
+		gap: 8px;
+	}
+	.pair input {
+		color: #112237;
+	}
+	.pair button {
+		padding: 10px;
+		font-size: 15px;
 	}
 	aside img {
 		width: min(26vh, 220px);

@@ -2,7 +2,10 @@ import { initial, alive, fire, setCover, type Match } from './match.js';
 import { Session, type ConnectionState } from './session.js';
 import type { EventMessage } from '../../works/remote-play-sdk.js';
 
+export type Role = 'solo' | 'pc' | 'phone';
 type UI = {
+	role: (role: Role) => void;
+	ticket: (pin: string, url: string) => void;
 	status: (state: ConnectionState, message?: string) => void;
 	invite: (url: string, qr: string) => void;
 	focus: (open: boolean) => void;
@@ -17,6 +20,10 @@ export class Party {
 	private names = new Map<string, string>();
 	private lastChat = new Map<string, number>();
 	private lastShot = new Map<string, number>();
+	private phones = new Map<number, string>();
+	private tickets = new Map<string, { pin: string; expires: number }>();
+	private attempts = new Map<string, number>();
+	private invitation = '';
 	private lastSync = 0;
 	private ui: UI;
 	state = initial();
@@ -24,10 +31,19 @@ export class Party {
 		this.ui = ui;
 		this.session = new Session({
 			...ui,
+			invite: (url, qr) => {
+				this.invitation = url;
+				if (!url) {
+					this.tickets.clear();
+					ui.role('solo');
+				}
+				ui.invite(url, qr);
+			},
 			name: (id, name) => {
 				this.names.set(id, label(name));
 				const i = id === 'self' ? 0 : this.slots.get(id);
-				if (!this.session.guest && i !== undefined && i >= 0) this.state.players[i].name = label(name);
+				if (!this.session.guest && i !== undefined && i >= 0 && this.phones.get(i) !== id)
+					this.state.players[i].name = label(name);
 			},
 			open: (id) => {
 				if (this.session.guest) return;
@@ -36,7 +52,13 @@ export class Party {
 			},
 			close: (id) => {
 				const i = this.slots.get(id);
-				if (i !== undefined && i >= 1) {
+				this.tickets.delete(id);
+				this.attempts.delete(id);
+				if (i !== undefined && i >= 0 && this.phones.has(i)) {
+					// Losing a guest PC leaves its phone playing independently.
+					if (this.phones.get(i) === id) this.detach(i);
+					else this.phones.delete(i);
+				} else if (i !== undefined && i >= 1) {
 					const p = this.state.players[i];
 					p.active = false;
 					p.cover = true;
@@ -46,15 +68,26 @@ export class Party {
 				this.names.delete(id);
 				this.lastChat.delete(id);
 				this.lastShot.delete(id);
+				this.sync(0, true);
 			},
 			packet: (id, m) => this.packet(id, m),
 		});
+	}
+	private detach(slot: number) {
+		const phone = this.phones.get(slot);
+		if (!phone) return;
+		this.slots.set(phone, -1);
+		this.phones.delete(slot);
+		setCover(this.state, slot, true);
+		if (slot === 0) this.ui.role('solo');
 	}
 	sync(now: number, force = false) {
 		if (!this.slots.size || (!force && now - this.lastSync < 50)) return;
 		this.lastSync = now;
 		for (const [id, slot] of this.slots) {
-			this.session.send({ type: 'state', state: this.state, slot }, id, !force);
+			const phone = this.phones.get(slot);
+			const role: Role = phone ? (phone === id ? 'phone' : 'pc') : 'solo';
+			this.session.send({ type: 'state', state: this.state, slot, role }, id, !force);
 		}
 	}
 	private packet(id: string, data: unknown) {
@@ -71,7 +104,10 @@ export class Party {
 					return;
 				this.state = s;
 				this.ui.receive(s, Number(m.slot));
+				this.ui.role(m.role === 'phone' || m.role === 'pc' ? m.role : 'solo');
 			}
+			if (m.type === 'ticket' && typeof m.pin === 'string' && typeof m.url === 'string')
+				this.ui.ticket(m.pin, m.url);
 			if (m.type === 'notice' && typeof m.text === 'string') this.ui.notice(m.text);
 			if (m.type === 'record') void this.session.api?.chat.publish(m.record).catch(() => {});
 			return;
@@ -79,6 +115,45 @@ export class Party {
 		const i = id === 'self' ? 0 : this.slots.get(id);
 		if (i === undefined) return;
 		const s = this.state;
+		if (m.type === 'cancel-ticket') {
+			this.tickets.delete(id);
+			return;
+		}
+		if (m.type === 'request-ticket' && i >= 0 && !this.phones.has(i) && this.invitation) {
+			let pin: string;
+			do {
+				pin = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+			} while ([...this.tickets.values()].some((t) => t.pin === pin));
+			this.tickets.set(id, { pin, expires: performance.now() + 120000 });
+			if (id === 'self') this.ui.ticket(pin, this.invitation);
+			else this.session.send({ type: 'ticket', pin, url: this.invitation }, id);
+			return;
+		}
+		if (m.type === 'pair' && i < 0) {
+			const now = performance.now();
+			if (now < (this.attempts.get(id) ?? 0)) return;
+			this.attempts.set(id, now + 1000);
+			for (const [owner, ticket] of this.tickets) {
+				if (ticket.pin !== m.pin || ticket.expires <= now) continue;
+				const index = owner === 'self' ? 0 : this.slots.get(owner);
+				if (index === undefined || index < 0 || this.phones.has(index)) continue;
+				this.tickets.delete(owner);
+				this.phones.set(index, id);
+				this.slots.set(id, index);
+				const player = s.players[index];
+				setCover(s, index, player.inverse);
+				if (index === 0) this.ui.role('pc');
+				this.sync(0, true);
+				return;
+			}
+			this.session.send({ type: 'notice', text: '연결 코드가 잘못되었거나 만료되었습니다.' }, id);
+			return;
+		}
+		if (m.type === 'unpair' && i >= 0) {
+			this.detach(i);
+			this.sync(0, true);
+			return;
+		}
 		if (m.type === 'claim' && i < 0) {
 			const index = Number(m.slot);
 			if (
@@ -115,7 +190,14 @@ export class Party {
 			void this.session.api?.chat.publish(record).catch(() => {});
 			return;
 		}
-		if (i < 1 || !alive(s, i) || m.round !== s.round || m.stage !== s.stage) return;
+		if (
+			i < 0 ||
+			(this.phones.has(i) && this.phones.get(i) !== id) ||
+			!alive(s, i) ||
+			m.round !== s.round ||
+			m.stage !== s.stage
+		)
+			return;
 		if (m.type === 'cover' && typeof m.value === 'boolean') setCover(s, i, m.value);
 		if (m.type === 'fire' && m.wave === s.wave) {
 			const now = performance.now();
@@ -126,6 +208,7 @@ export class Party {
 	}
 	input(command: Record<string, unknown>) {
 		const { round, stage, wave } = this.state;
-		this.session.send({ ...command, round, stage, wave });
+		if (this.session.guest) this.session.send({ ...command, round, stage, wave });
+		else this.packet('self', { ...command, round, stage, wave });
 	}
 }

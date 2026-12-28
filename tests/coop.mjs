@@ -105,6 +105,38 @@ try {
 	const guest = await join('guest', 1);
 	await host.getByText('초대 · 2/4').waitFor();
 	await guest.getByText(/P2 참가 완료/).waitFor();
+	async function issue(pc) {
+		await pc.getByText('휴대폰 연결', { exact: true }).click();
+		const code = await pc.locator('output').innerText();
+		assert.match(code, /^[0-9]{6}$/);
+		return code;
+	}
+	async function pair(id, code) {
+		await p.evaluate((id) => window.addGame(id), id);
+		const phone = frame(id);
+		await phone.getByText('코드 입력', { exact: true }).click();
+		await phone.getByLabel('연결 코드').fill(code);
+		await phone.getByText('연결하기').click();
+		await phone.getByText('연결 해제').waitFor();
+		return phone;
+	}
+	async function drop(id) {
+		await p.evaluate((id) => {
+			window.eventTo('host', { type: 'rp:peer-left', peerId: id });
+			document.querySelector('[name=' + id + ']').remove();
+		}, id);
+	}
+	const first = await issue(host),
+		second = await issue(guest);
+	assert.notEqual(first, second);
+	await pair('pad2', second);
+	await guest.getByText('PC 조작 복귀').waitFor();
+	const phone = await pair('pad1', first);
+	await host.getByText('PC 조작 복귀').waitFor();
+	await host.getByText('초대 · 2/4').waitFor();
+	await guest.getByText('PC 조작 복귀').click();
+	await frame('pad2').getByText('코드 입력', { exact: true }).waitFor();
+	await drop('pad2');
 	await host.getByRole('button', { name: /작전 시작/ }).click();
 	await guest.locator('.aim').waitFor();
 	await guest.locator('header').getByText(/P2/).waitFor();
@@ -121,8 +153,22 @@ try {
 	await p.waitForFunction(() => window.opened.includes('guest'));
 	await p.evaluate(() => window.eventTo('guest', { type: 'chat-focus', open: false }));
 	await p.evaluate(() => window.eventTo('guest', { type: 'chat-send', text: 'ready' }));
-	await p.waitForFunction(() => window.chat.length >= 2);
-	assert.deepEqual(await p.evaluate(() => window.chat.map((a) => a[1].from)), [2, 2]);
+	await p.waitForFunction(() => window.chat.length >= 3);
+	assert.deepEqual(await p.evaluate(() => window.chat.map((a) => a[1].from)), [2, 2, 2]);
+	await host
+		.locator('header')
+		.getByText(/관전 · P1/)
+		.waitFor();
+	await phone.locator('.aim').waitFor();
+	await phone.locator('canvas').click({ position: { x: 330, y: 190 } });
+	await phone.getByText('11 / 12').waitFor();
+	await drop('pad1');
+	await host.getByText('휴대폰 연결', { exact: true }).waitFor();
+	await host.locator('canvas').hover();
+	await p.mouse.down({ button: 'right' });
+	await p.mouse.up({ button: 'right' });
+	await host.locator('.aim').waitFor();
+	console.log('PASS two concurrent controllers, PC reclaim, phone fire and disconnect');
 	const late = await join('late', 2);
 	await late.locator('header').getByText(/P3/).waitFor();
 	await host.getByText('초대 · 3/4').waitFor();
