@@ -1,3 +1,5 @@
+import {fireEffects} from './fire.js';
+import {motion} from './combat.js';
 import {loadPort,placements,stops,relativeToStop} from './port.js';
 import { SVGRenderer } from 'three/examples/jsm/renderers/SVGRenderer.js';
 import * as T from 'three';
@@ -14,7 +16,14 @@ export function harbor(canvas:HTMLCanvasElement){
  scene.background=new T.Color(0x83cff6);
  scene.fog=new T.FogExp2(0xc6e2f0,.023);
  const light=new T.DirectionalLight(0xffedd1,2.5);
- light.position.set(6,10,4);
+ light.position.set(20,22,-1);light.target.position.set(6,0,-9);scene.add(light.target);
+ if(context&&renderer instanceof T.WebGLRenderer){
+  renderer.shadowMap.enabled=true;
+  light.castShadow=true;light.shadow.mapSize.set(1024,1024);
+  Object.assign(light.shadow.camera,{left:-22,right:22,top:22,bottom:-22,near:1,far:70});
+  light.shadow.camera.updateProjectionMatrix();
+  light.shadow.normalBias=.027;light.shadow.bias=-.00025;
+ }
  scene.add(light,new T.HemisphereLight(0xf2faff,0x85889b,1.85));
  const cube=new T.BoxGeometry(), ball=new T.SphereGeometry(.5,10,8);
  const materials=new Map<number,T.MeshLambertMaterial>();
@@ -25,7 +34,7 @@ export function harbor(canvas:HTMLCanvasElement){
  }
  const world=new T.Group(), yellow=0xf5aa23, dark=0x172233;
  const block=part.bind(null,world);
- const positions=[-4,-2,0,2,4];
+
  block(0x258eaf,0,-1.4,-25,180,.2,170);
  block(0x777e82,6,-.6,-5,42,1.18,36);
  block(0x777e82,16,-.6,-34,22,1.18,22);
@@ -37,9 +46,44 @@ export function harbor(canvas:HTMLCanvasElement){
    const p=relativeToStop(i,x,-6);
    block(yellow,p.x,0,p.z,.09,.01,12).rotation.y=stops[i].yaw;
   }
-  for(const x of positions){
-   const p=relativeToStop(i,x,x===0?-10:-8);
-   block(0x475565,p.x,0,p.z,2.1,.012,.84).rotation.y=stops[i].yaw;
+ }
+ for(const [x,z,angle,scale=1,height=0] of placements.barrier)
+ {
+  block(0x475565,x,height+.002,z,2*scale,.014,.65*scale).rotation.y=angle;
+  if(!height)continue;
+  function steel(u:number,y:number,v:number,w:number,h:number,d:number,c=0x313e4a){
+   const xx=x+u*Math.cos(angle)+v*Math.sin(angle);
+   const zz=z-u*Math.sin(angle)+v*Math.cos(angle);
+   block(c,xx,y,zz,w,h,d).rotation.y=angle;
+  }
+  steel(0,height-.11,-1.9,3.9,.21,4.6);
+  steel(0,height-.08,.43,3.9,.09,.07,yellow);
+  for(const side of [-1,1]){
+   for(const v of [0,-4]){
+    steel(side*1.72,height/2,v,.21,height,.21);
+    steel(side*1.72,.34,v,.25,.66,.25,yellow);
+   }
+   for(let i=0;i<5;i++)steel(side*1.85,height+.52,-i,.06,1.05,.06,yellow);
+   for(const h of [.55,1.05])steel(side*1.85,height+h,-2,.07,.065,4.1,yellow);
+  }
+ }
+ // Slab joints, dock edge stripes and steel drain grates.
+ for(let z=-42;z<13;z+=4){
+  block(0x52585f,z<-23?16:6,-.003,z,z<-23?22:41,.01,.035);
+ }
+ for(let i=0;i<3;i++){
+  const angle=stops[i].yaw;
+  for(const side of [-1,1]){
+   const drain=relativeToStop(i,side*3.1,-7);
+   block(0x383f46,drain.x,.006,drain.z,.24,.012,11).rotation.y=angle;
+   for(let k=0;k<82;k++){
+    const slat=relativeToStop(i,side*3.1,-1.6-k*.13);
+    block(0x777f82,slat.x,.014,slat.z,.22,.012,.058).rotation.y=angle;
+   }
+  }
+  for(let k=-4;k<=4;k++){
+   const tape=relativeToStop(i,k*.37,-5.3);
+   block(0xe7aa36,tape.x,.007,tape.z,.18,.012,.6).rotation.y=angle-.5;
   }
  }
  for(let i=-14;i<27;i+=4)block(0x626969,i,-.006,-5,.028,.01,36);
@@ -50,9 +94,8 @@ export function harbor(canvas:HTMLCanvasElement){
   }
  }
  const fallback=new T.Group();scene.add(fallback);
- for(let i=0;i<3;i++)for(const x of positions){
-  const p=relativeToStop(i,x,x===0?-10:-8);
-  part(fallback,0xb9b4a5,p.x,.46,p.z,1.85,.92,.6).rotation.y=stops[i].yaw;
+ for(const [x,z,angle,scale=1,height=0] of placements.barrier){
+  part(fallback,0xb9b4a5,x,height+.38*scale,z,1.9*scale,.76*scale,.5*scale).rotation.y=angle;
  }
  for(const [x,z,yaw] of placements.cargo)
   part(fallback,0x146880,x,2.6,z,5.6,5.2,3).rotation.y=yaw;
@@ -69,7 +112,10 @@ export function harbor(canvas:HTMLCanvasElement){
   if(!batches.has(m.material))batches.set(m.material,[]);
   batches.get(m.material)!.push(cube.clone().applyMatrix4(m.matrixWorld));
  }
- for(const [material,parts] of batches)scene.add(new T.Mesh(mergeGeometries(parts),material));
+ for(const [material,parts] of batches){
+  const batch=new T.Mesh(mergeGeometries(parts),material);
+  batch.receiveShadow=true;scene.add(batch);
+ }
  function soldier(friend:boolean){
   const g=new T.Group(), armor=friend?0x1564dd:0xe72817;
   const add=part.bind(null,g);
@@ -91,19 +137,20 @@ export function harbor(canvas:HTMLCanvasElement){
   add(dark,0,1.31,.5,.1,.29,.13);
   scene.add(g);return g;
  }
- const ally=soldier(true);ally.rotation.y=Math.PI;
- const targets=positions.map(x=>{
+ const allyPose=motion(),ally=soldier(true);ally.rotation.y=Math.PI;
+ const targets=Array.from({length:5},()=>{
   const model=soldier(false);
-  model.rotation.y=-Math.atan2(x,8);
-  return {model,x,dead:false,down:false};
+
+  return {model,pose:motion(),dead:false,down:false};
  });
+ const fx=fireEffects(scene);
  let disposed=false;
  let port:Awaited<ReturnType<typeof loadPort>>|undefined;
  if(context)loadPort().then(loaded=>{
   if(disposed){loaded.dispose();return}
   port=loaded;scene.add(port.group);fallback.visible=false;
-  port.equip(ally,1);
-  for(const {model} of targets)port.equip(model);
+  port.equip(ally,allyPose,1);
+  for(const {model,pose} of targets)port.equip(model,pose);
  }).catch(error=>console.error('Harbor asset load failed',error));
  function resize(){
   camera.aspect=canvas.clientWidth/canvas.clientHeight;
@@ -113,8 +160,8 @@ export function harbor(canvas:HTMLCanvasElement){
   renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
  }
  resize();window.addEventListener('resize',resize);
- return {renderer,scene,camera,targets,ally,update(dt:number,moving:boolean){port?.update(camera,dt,moving)},dispose(){
-  disposed=true;port?.dispose();
+ return {fx,renderer,scene,camera,targets,ally,allyPose,update(dt:number){port?.update(camera,dt);fx.step(dt)},dispose(){
+  disposed=true;fx.dispose();port?.dispose();
   window.removeEventListener('resize',resize);
   scene.traverse(m=>{if(m instanceof T.Mesh)m.geometry.dispose()});
   materials.forEach(m=>m.dispose());if(renderer instanceof T.WebGLRenderer)renderer.dispose();else renderer.domElement.remove();

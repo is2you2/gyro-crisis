@@ -1,3 +1,4 @@
+import {combatRig,rifleGeometry,type Motion} from './combat.js';
 import * as T from 'three';
 import {GLTFLoader, type GLTF} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {clone} from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -13,17 +14,28 @@ export function relativeToStop(stage:number,x:number,z:number){
 const names=['cargo','warehouse','barrier','crane','player','enemy'] as const;
 type Asset=typeof names[number];
 type Prop=Exclude<Asset,'player'|'enemy'>;
-type Placement=[number,number,number]; // world x, z, heading
+type Placement=[number,number,number,number?,number?]; // world x, z, heading
 // Modular interpretation of the pier: west crane apron, eastern warehouse, north bridge.
 export const placements:Record<Prop,Placement[]>={
  cargo:[[-8,6,half],[8,9,-half],[-9,-2,half],[8,3,0],[16,4,0],[23,0,half],
   [-4,-15,0],[2,-15,0],[6,-19,half],[22,-12,half],[25,-19,0],[-2,-33,0]],
  warehouse:[[15,-33,0]],crane:[[-11,-10,-.38],[-6,-42,.35]],barrier:[]
 };
+// Per-encounter lanes: lateral offset, distance and time of arrival.
+export const lanes=[
+ [[-4,8,0],[-2,9,.58],[0,11,1.25],[1.95,7,.28],[4.7,10,1.9]],
+ [[-4.9,10,1.3],[-2.4,7,0],[.1,8,.75],[2.55,11,1.85],[4.1,7,.36]],
+ [[-5.6,11,.7],[-2.8,8,1.45],[0,6,0],[2.7,9,.45],[5.1,11,2]]
+];
+export function elevation(stage:number,index:number){
+ if(stage===1&&index===3)return 2.1;
+ if(stage===2&&(index===0||index===4))return 2.55;
+ return 0;
+}
 for(let stage=0;stage<stops.length;stage++){
- for(const x of [-4,-2,0,2,4]){
-  const p=relativeToStop(stage,x,x===0?-10:-8);
-  placements.barrier.push([p.x,p.z,stops[stage].yaw]);
+ for(const [x,depth,scale,height] of [...lanes[stage].map(([x,d],i)=>[x,d,1.19,elevation(stage,i)]),[0,1.17,1.58],[-2.03,3.95,1.23]]){
+  const p=relativeToStop(stage,x,-depth);
+  placements.barrier.push([p.x,p.z,stops[stage].yaw,scale,height]);
  }
 }
 
@@ -70,7 +82,7 @@ export async function loadPort(){
  }));
  for(const result of loads)if(result.status==='rejected'){dispose();throw result.reason}
  const group=new T.Group();
- const updates:((cam:T.Camera,f:T.Frustum,dt:number,moving:boolean)=>void)[]=[];
+ const updates:((cam:T.Camera,f:T.Frustum,dt:number)=>void)[]=[];
  const frustum=new T.Frustum(),vp=new T.Matrix4();
  // Width in metres, then distance to switch to the lower mesh.
  const dimensions={barrier:[1.92,14],cargo:[5.6,16],warehouse:[17,32],crane:[18,26]};
@@ -87,12 +99,12 @@ export async function loadPort(){
    geometry.computeBoundingSphere();
    const batch=new T.InstancedMesh(geometry,source.material,placements[id].length);
    // Individual instances are culled below, before submitting either batch.
-   batch.frustumCulled=false;
+   batch.frustumCulled=false;batch.receiveShadow=true;batch.castShadow=true;
    batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
    group.add(batch);batches.push(batch);return batch;
   });
-  const items=placements[id].map(([x,z,angle])=>{
-   const matrix=new T.Matrix4().makeRotationY(angle).setPosition(x,0,z);
+  const items=placements[id].map(([x,z,angle,scale=1,height=0])=>{
+   const matrix=new T.Matrix4().makeRotationY(angle).scale(new T.Vector3(scale,scale,scale)).setPosition(x,height,z);
    const sphere=lods[0].geometry.boundingSphere!.clone().applyMatrix4(matrix);
    return {matrix,sphere};
   });
@@ -106,7 +118,10 @@ export async function loadPort(){
    for(const b of lods){b.visible=b.count>0;if(b.visible)b.instanceMatrix.needsUpdate=true}
   });
  }
- function equip(parent:T.Group,slot?:1|2|3|4){
+ const rifle=rifleGeometry(),paint=new T.MeshStandardMaterial({vertexColors:true});
+ const burst=new T.OctahedronGeometry(1),glow=new T.MeshBasicMaterial({color:0xffc43e});
+ geometries.add(rifle);geometries.add(burst);materials.add(paint);materials.add(glow);
+ function equip(parent:T.Group,pose:Motion,slot?:1|2|3|4){
   const id=slot?'player':'enemy',asset=assets[id],body=clone(asset.scene);
   const parts=[0,1,2].map(i=>body.getObjectByName(id+'_LOD'+i) as T.SkinnedMesh);
   if(slot){
@@ -114,28 +129,21 @@ export async function loadPort(){
    materials.add(mat);parts.forEach(p=>p.material=mat);
   }
   for(const part of parts)skeletons.add(part.skeleton);
-  const mixer=new T.AnimationMixer(body);
-  const action=(name:string)=>mixer.clipAction(asset.animations.find(a=>a.name===name)!);
-  const idle=action('Walking'),run=action('Running');
-  // No idle clip in the enemy file. Hold one frame of its walk.
-  idle.paused=true;idle.play();mixer.update(0);
+  const flame=new T.Mesh(burst,glow);flame.position.z=.49;
+  const animate=combatRig(body,parts[0],asset.animations.find(a=>a.name==='Running')!,new T.Mesh(rifle,paint),flame,pose);
   parent.children.forEach(m=>m.visible=false);parent.add(body);
   const point=new T.Vector3();
-  let running=false;
-  updates.push((cam,_,dt,moving)=>{
+
+  updates.push((cam,_,dt)=>{
    const d=parent.getWorldPosition(point).distanceTo(cam.position);
    const level=d<7?0:d<14?1:2;
-   parts.forEach((p,i)=>p.visible=i===level);
-   if(slot&&moving!==running){
-    running=moving;
-    (moving?idle:run).stop();(moving?run:idle).reset().play();
-   }
-   if(running)mixer.update(dt);else if(slot)mixer.update(0);
+   parts.forEach((p,i)=>{p.visible=i===level;p.castShadow=true});
+   if(parent.visible)animate(dt);
   });
  }
- return {group,equip,dispose,update(cam:T.Camera,dt:number,moving:boolean){
+ return {group,equip,dispose,update(cam:T.Camera,dt:number){
   cam.updateMatrixWorld();
   frustum.setFromProjectionMatrix(vp.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));
-  for(const update of updates)update(cam,frustum,dt,moving);
+  for(const update of updates)update(cam,frustum,dt);
  }};
 }
