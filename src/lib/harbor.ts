@@ -1,7 +1,7 @@
 import {enemyRounds} from './rounds.js';
 import {fireEffects} from './fire.js';
 import {motion} from './combat.js';
-import {loadPort,placements,stops,relativeToStop} from './port.js';
+import {loadPort,placements,stops,relativeToStop,divided,road} from './port.js';
 import { SVGRenderer } from 'three/examples/jsm/renderers/SVGRenderer.js';
 import * as T from 'three';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -39,21 +39,36 @@ export function harbor(canvas:HTMLCanvasElement){
  block(0x258eaf,0,-1.4,-25,180,.2,170);
  block(0x777e82,6,-.6,-5,42,1.18,36);
  block(0x777e82,16,-.6,-34,22,1.18,22);
+ // Twin piers and the shared loading apron.
+ block(0x777e82,32,-.6,-43,36,1.18,8);
+ block(0x777e82,32,-.6,-86,36,1.18,28);
+ for(const side of [-1,1]){
+  const x=32+side*9;
+  block(0x777e82,x,-.6,-59.5,17,1.18,25);
+  const paint=side<0?0x20bedc:0xf79028;
+  for(const edge of [-1,1]){
+   block(paint,x+edge*6,.01,-57,.26,.02,31);
+   for(let z=-46;z>=-70;z-=6){
+    block(dark,x+edge*6,1.85,z,.23,3.7,.23);
+    block(paint,x+edge*6,3.6,z,.35,.5,.35);
+   }
+  }
+ }
  // East quay and the loading gantry at the end of the dogleg.
- block(0x777e82,34,-.6,-23,14,1.18,32);
- for(const x of [25.8,38.2]){
+ block(0x777e82,36,-.6,-23,18,1.18,32);
+ for(const x of [22,42]){
   block(dark,x,3,-34,1,6,1);
   for(let i=0;i<5;i++)block(yellow,x,.4+i*.55,-34,1.04,.24,1.04);
   block(yellow,x,0,-28,.15,.02,16);
  }
- block(yellow,32,6,-34,14,1.25,1.2);
- for(let i=0;i<18;i++)block(dark,26+i*.7,6,-33.38,.27,1.22,.04).rotation.z=-.42;
+ block(yellow,32,6,-34,21,1.25,1.2);
+ for(let i=0;i<28;i++)block(dark,22.5+i*.7,6,-33.38,.27,1.22,.04).rotation.z=-.42;
  block(0x777e82,-7,-.6,-30,16,1.18,14);
  block(0x777e82,4,-.6,-36,6,1.18,5);
  part(scene,0x777e82,-7,-.6,-44,24,1.18,24,new T.CylinderGeometry(.5,.5,1,48));
  for(let i=0;i<stops.length;i++){
-  for(const x of [-2.6,2.6]){
-   const p=relativeToStop(i,x,-6);
+  for(const team of divided(i)?[0,1]:[0])for(const x of [-2.6,2.6]){
+   const p=relativeToStop(i,x+road(i,team),-6);
    block(yellow,p.x,0,p.z,.09,.01,12).rotation.y=stops[i].yaw;
   }
  }
@@ -82,6 +97,7 @@ export function harbor(canvas:HTMLCanvasElement){
   block(0x52585f,z<-23?16:6,-.003,z,z<-23?22:41,.01,.035);
  }
  for(let i=0;i<stops.length;i++){
+  if(divided(i))continue;
   const angle=stops[i].yaw;
   for(const side of [-1,1]){
    const drain=relativeToStop(i,side*3.1,-7);
@@ -113,7 +129,7 @@ export function harbor(canvas:HTMLCanvasElement){
   part(fallback,yellow,x,6,z,1,12,1);
   part(fallback,yellow,x,12,z,18,.7,1).rotation.y=yaw;
  }
- part(fallback,0x285282,14,4,-39,17,8,20);
+ part(fallback,0x285282,10,4,-39,17,8,20);
  // Batch the static port by material.
  world.updateMatrixWorld();
  const batches=new Map<T.Material,T.BufferGeometry[]>();

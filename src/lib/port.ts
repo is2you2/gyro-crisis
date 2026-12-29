@@ -6,8 +6,15 @@ import {clone} from 'three/examples/jsm/utils/SkeletonUtils.js';
 const half = Math.PI/2;
 export const stops = [
  {x:0,z:8,yaw:0}, {x:0,z:-6,yaw:-half}, {x:14,z:-6,yaw:0},
- {x:14,z:-22,yaw:-half}, {x:32,z:-22,yaw:0}
+ {x:14,z:-22,yaw:-half}, {x:32,z:-22,yaw:0},
+ {x:32,z:-44,yaw:0}, {x:32,z:-60,yaw:0}, {x:32,z:-82,yaw:0}
 ];
+export const forkStart=5, mergeStage=7;
+export function divided(stage:number){return stage>=forkStart && stage<mergeStage}
+export function road(stage:number,team:number){return divided(stage)?(team?9:-9):0}
+export function enemyTeam(stage:number,k:number){
+ return divided(stage)?Number(k>=(stage===forkStart?3:2)):0;
+}
 export function relativeToStop(stage:number,x:number,z:number){
  const a=stops[stage];
  return new T.Vector3(a.x,0,a.z).add(new T.Vector3(x,0,z).applyAxisAngle(new T.Vector3(0,1,0),a.yaw));
@@ -19,8 +26,8 @@ type Placement=[number,number,number,number?,number?]; // world x, z, heading
 // Modular interpretation of the pier: west crane apron, eastern warehouse, north bridge.
 export const placements:Record<Prop,Placement[]>={
  cargo:[[-8,6,half],[8,9,-half],[-9,-2,half],[8,3,0],[16,4,0],[23,0,half],
-  [-4,-15,0],[2,-15,0],[6,-19,half],[21,-10,half],[40,-35,0],[25,-11,0],[24,-33,half],[39,-26,half],[34,-37,0],[40,-16,0],[-2,-33,0]],
- warehouse:[[14,-39,0]],crane:[[-11,-10,-.38],[-6,-42,.35]],barrier:[]
+  [-4,-15,0],[2,-15,0],[6,-19,half],[21,-10,half],[48,-35,0],[25,-11,0],[24,-33,half],[39,-26,half],[32,-47,half],[32,-53,half],[32,-59,half],[32,-65,half],[32,-70,half],[49,-50,half],[49,-65,half],[15,-53,half],[15,-69,half],[24,-87,half],[40,-87,half],[40,-16,0],[-2,-33,0]],
+ warehouse:[[10,-39,0]],crane:[[-11,-10,-.38],[-6,-42,.35],[50,-79,half],[21,-99,0]],barrier:[]
 };
 // Per-encounter lanes: lateral offset, distance and time of arrival.
 export const lanes=[
@@ -28,18 +35,28 @@ export const lanes=[
  [[-4.9,10,1.3],[-2.4,7,0],[.1,8,.75],[2.55,11,1.85],[4.1,7,.36]],
  [[-5.6,11,.7],[-2.8,8,1.45],[0,6,0],[2.7,9,.45],[4.7,7,2]],
  [[-4.6,10,.4],[-2.2,7,1.1],[0,9,0],[2.5,8,.85],[4.9,11,1.4]],
- [[-3.8,8,1.2],[-1.9,10,.4],[.3,12,0],[2.6,6,.75],[5.2,10,1.6]]
+ [[-3.8,8,1.2],[-1.9,10,.4],[.3,12,0],[2.6,6,.75],[5.2,10,1.6]],
+ [[-3.6,9,0],[0,7,.6],[3.2,10,1.1],[-2.5,8,0],[2.4,10,.5]],
+ [[-2.5,10,.5],[2.3,7,0],[-3.4,9,0],[0,7,.4],[3.6,10,1]],
+ [[-5,10,.75],[-2.5,8,.25],[0,11,0],[2.5,7,1.25],[5,10,.5]]
 ];
 export function elevation(stage:number,index:number){
  if(stage===3&&index===0)return 1.8;
- if(stage===4&&index===2)return 2.35;
+
+ if(stage===5&&index===4 || stage===6&&index===0 || stage===7&&index===2)return 1.85;
  if(stage===1&&index===3)return 2.1;
  if(stage===2&&index===0)return 2.55;
  if(stage===2&&index===4)return 1.75;
  return 0;
 }
 for(let stage=0;stage<stops.length;stage++){
- for(const [x,depth,scale,height] of [...lanes[stage].map(([x,d],i)=>[x,d,1.19,elevation(stage,i)]),[0,1.17,1.58],[-3,1.17,1.58],[3,1.17,1.58],[-2.03,3.95,1.23]]){
+ const cover=lanes[stage].map(([x,d],i)=>[x+road(stage,enemyTeam(stage,i)),d,1.19,elevation(stage,i)]);
+ for(const team of divided(stage)?[0,1]:[0]){
+  const center=road(stage,team);
+  for(const x of [0,-3,3])cover.push([center+x,1.17,1.58,0]);
+  cover.push([center-2.03,3.95,1.23,0]);
+ }
+ for(const [x,depth,scale,height] of cover){
   const p=relativeToStop(stage,x,-depth);
   placements.barrier.push([p.x,p.z,stops[stage].yaw,scale,height]);
  }

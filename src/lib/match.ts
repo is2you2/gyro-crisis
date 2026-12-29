@@ -1,5 +1,5 @@
 import { Ray, Sphere, Vector3 } from 'three';
-import { elevation, lanes, relativeToStop, stops } from './port.js';
+import { elevation, lanes, relativeToStop, stops, divided, road, enemyTeam, forkStart } from './port.js';
 import { ease } from './combat.js';
 import { dangerFlight } from './rounds.js';
 
@@ -9,6 +9,9 @@ const squads = [
 	['sniper', 'rush', 'rifle', 'grenadier', 'sniper'],
 	['sniper', 'rush', 'grenadier', 'rush', 'rifle'],
 	['grenadier', 'rifle', 'sniper', 'rush', 'rush'],
+	['rifle', 'rush', 'grenadier', 'rush', 'sniper'],
+	['sniper', 'rush', 'rifle', 'grenadier', 'rush'],
+	['rush', 'grenadier', 'sniper', 'rush', 'rifle'],
 ] as const;
 export function enemyRole(stage: number, index: number) {
 	return squads[stage][index];
@@ -32,8 +35,8 @@ export function player() {
 		declined: false,
 		ammo: 12,
 		score: 0,
-		cover: false,
-		inverse: false,
+		cover: true,
+		inverse: true,
 		reload: 0,
 		posture: 0,
 		shots: 0,
@@ -48,6 +51,7 @@ export function initial() {
 		phase: 'ready' as Phase,
 		round: 0,
 		stage: 0,
+		teams: [0, 1, 0, 1],
 		wave: 0,
 		waves: 1,
 		elapsed: 0,
@@ -72,11 +76,21 @@ export function spot(stage: number, i: number, elapsed: number) {
 	const rush = enemyRole(stage, i) === 'rush';
 	const step = rush ? Math.sin(Math.max(0, elapsed - delay - 0.78) * 3) * 0.72 : 0;
 	const lateral = x + step + (1 - entry) * (i % 2 ? 1 : -1) * 0.83;
-	const point = relativeToStop(stage, lateral, -distance);
+	const point = relativeToStop(stage, lateral + road(stage, enemyTeam(stage, i)), -distance);
 	point.y = elevation(stage, i);
 	return { point, distance, lateral };
 }
-export function startMatch(s: Match) {
+export function locationX(s: Match, i: number) {
+	return road(s.stage, s.teams[i]) + offsets[i];
+}
+export function sameRoute(s: Match, i: number, k: number) {
+	return !divided(s.stage) || s.teams[i] === enemyTeam(s.stage, k);
+}
+function assignTeams(s: Match) {
+	const order = [0, 1, 2, 3].sort((a, b) => Number(alive(s, b)) - Number(alive(s, a)));
+	order.forEach((slot, index) => (s.teams[slot] = index % 2));
+}
+export function startMatch(s: Match, previewFork = false) {
 	const players = s.players.map((p) => ({
 		...player(),
 		active: p.active,
@@ -86,6 +100,12 @@ export function startMatch(s: Match) {
 	}));
 	Object.assign(s, initial(), { players, round: s.round + 1 });
 	enter(s);
+	if (previewFork) {
+		s.stage = forkStart - 1;
+		s.phase = 'move';
+		s.dead.fill(true);
+		assignTeams(s);
+	}
 }
 function enter(s: Match) {
 	s.waves = 1 + Math.floor(s.players.filter((p) => p.active && p.life).length / 2);
@@ -94,7 +114,8 @@ function enter(s: Match) {
 	s.move = 0;
 	for (const p of s.players) {
 		p.ammo = 12;
-		p.reload = p.posture = 0;
+		p.reload = 0;
+		p.posture = Number(p.inverse);
 		p.cover = p.inverse;
 	}
 	deploy(s);
@@ -128,7 +149,7 @@ export function fire(s: Match, i: number, direction: unknown) {
 	if (Math.abs(aim.length() - 1) > 0.01) return;
 	const yaw = stops[s.stage].yaw;
 	if (aim.dot(new Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))) < 0.18) return;
-	const origin = relativeToStop(s.stage, offsets[i], 0);
+	const origin = relativeToStop(s.stage, locationX(s, i), 0);
 	origin.y = 1.73;
 	p.ammo--;
 	p.shots++;
@@ -140,7 +161,7 @@ export function fire(s: Match, i: number, direction: unknown) {
 		chosen = -1;
 	for (let k = 0; k < 5; k++) {
 		const [, depth, delay] = lanes[s.stage][k];
-		if (s.dead[k] || s.elapsed < delay) continue;
+		if (!sameRoute(s, i, k) || s.dead[k] || s.elapsed < delay) continue;
 		const { point } = spot(s.stage, k, s.elapsed);
 		for (const y of [1.1, 1.34, 1.6, 1.73]) {
 			body.center.copy(point);
@@ -227,6 +248,13 @@ export function chooseContinue(s: Match, i: number, accept: boolean) {
 	p.posture = Number(p.cover);
 	return true;
 }
+function targetFor(s: Match, enemy: number) {
+	for (let n = 0; n < 4; n++) {
+		const i = (s.victim + n) % 4;
+		if (alive(s, i) && sameRoute(s, i, enemy)) return i;
+	}
+	return -1;
+}
 export function tick(s: Match, dt: number) {
 	if (awaitingContinue(s)) return;
 	if (s.phase === 'move') {
@@ -263,12 +291,14 @@ export function tick(s: Match, dt: number) {
 		s.bullet = null;
 		return;
 	}
-	if (!s.bullet && !s.grenade && s.dead.every(Boolean)) {
+	// Empty routes are bypassed without awarding AI kills.
+	if (!s.bullet && !s.grenade && s.dead.every((dead, k) => dead || targetFor(s, k) < 0)) {
 		if (s.wave + 1 < s.waves) {
 			s.wave++;
 			deploy(s);
 			return;
 		}
+		if (s.stage === forkStart - 1) assignTeams(s);
 		s.phase = 'move';
 		s.move = 0;
 		return;
@@ -290,10 +320,13 @@ export function tick(s: Match, dt: number) {
 	if (s.attacker < 0 && s.elapsed >= s.nextThrow) {
 		const from = s.dead.findIndex(
 			(dead, i) =>
-				!dead && enemyRole(s.stage, i) === 'grenadier' && s.elapsed >= lanes[s.stage][i][2] + 0.78,
+				!dead &&
+				targetFor(s, i) >= 0 &&
+				enemyRole(s.stage, i) === 'grenadier' &&
+				s.elapsed >= lanes[s.stage][i][2] + 0.78,
 		);
 		if (from >= 0) {
-			while (!alive(s, s.victim)) s.victim = (s.victim + 1) % 4;
+			s.victim = targetFor(s, from);
 			const release = s.elapsed + windup;
 			s.grenade = { from, to: s.victim, release, returned: null };
 			s.victim = (s.victim + 1) % 4;
@@ -303,7 +336,7 @@ export function tick(s: Match, dt: number) {
 		}
 	}
 
-	if (s.attacker >= 0 && !alive(s, s.victim)) {
+	if (s.attacker >= 0 && (s.dead[s.attacker] || !alive(s, s.victim))) {
 		s.attacker = -1;
 		s.attack = s.elapsed + 1.6;
 	}
@@ -313,14 +346,23 @@ export function tick(s: Match, dt: number) {
 			enemyRole(s.stage, i) !== 'grenadier' &&
 			s.duck[i] < 0.76 &&
 			s.elapsed > lanes[s.stage][i][2] + 0.78;
-		s.attacker = s.dead.findIndex((_, i) => ready(i) && enemyRole(s.stage, i) === 'sniper');
-		if (s.attacker < 0) s.attacker = s.dead.findIndex((_, i) => ready(i));
-		while (!alive(s, s.victim)) s.victim = (s.victim + 1) % 4;
+		// Rotate between occupied routes, then prefer a marksman on that route.
+		for (let n = 0; n < 4; n++) {
+			const i = (s.victim + n) % 4;
+			if (!alive(s, i)) continue;
+			const available = (k: number) => ready(k) && sameRoute(s, i, k);
+			s.attacker = s.dead.findIndex((_, k) => available(k) && enemyRole(s.stage, k) === 'sniper');
+			if (s.attacker < 0) s.attacker = s.dead.findIndex((_, k) => available(k));
+			if (s.attacker >= 0) {
+				s.victim = i;
+				break;
+			}
+		}
 	}
 	if (s.attacker >= 0 && s.elapsed >= s.attack - dangerFlight) {
 		s.bullet = { from: s.attacker, to: s.victim, impact: s.elapsed + dangerFlight };
 		s.attacker = -1;
 		s.victim = (s.victim + 1) % 4;
-		s.attack = s.elapsed + dangerFlight + 2.8 - s.stage * 0.32;
+		s.attack = s.elapsed + dangerFlight + Math.max(1.4, 2.8 - s.stage * 0.32);
 	}
 }

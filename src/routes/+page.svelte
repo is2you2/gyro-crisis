@@ -17,6 +17,8 @@
 		startMatch,
 		setCover,
 		offsets,
+		locationX,
+		sameRoute,
 		spot,
 		type Match,
 	} from '#lib/match.js';
@@ -25,7 +27,16 @@
 	import { dangerFlight } from '#lib/rounds.js';
 	import { effects } from '#lib/audio.js';
 	import { ease, motion } from '#lib/combat.js';
-	import { elevation, lanes, stops, relativeToStop } from '#lib/port.js';
+	import {
+		elevation,
+		lanes,
+		stops,
+		relativeToStop,
+		divided,
+		road,
+		forkStart,
+		mergeStage,
+	} from '#lib/port.js';
 	import { harbor } from '#lib/harbor.js';
 	let canvas: HTMLCanvasElement, game: ReturnType<typeof harbor>;
 	let phase = $state('ready'),
@@ -35,7 +46,10 @@
 		score = $state(0);
 	let timer = $state(45),
 		covered = $state(false),
-		inverse = $state(false),
+		inverse = $state(true),
+		previewFork = $state(false),
+		routeText = $state(''),
+		routeName = $state(''),
 		gain = $state(1);
 	let dangerX = $state(50),
 		dangerY = $state(30),
@@ -44,7 +58,16 @@
 		gyro = $state(false);
 	let cx = $state(50),
 		cy = $state(50);
-	const zones = ['크레인 진입로', '컨테이너 야적장', '03 창고', '동부 하역장', '북측 수송 게이트'];
+	const zones = [
+		'크레인 진입로',
+		'컨테이너 야적장',
+		'03 창고',
+		'동부 하역장',
+		'북측 수송 게이트',
+		'방파제 입구',
+		'부두 방어선',
+		'중앙 선착장',
+	];
 	let elapsed = 0,
 		move = 0,
 		last = 0,
@@ -297,7 +320,7 @@
 		}
 		const s = party.state;
 		s.players[0].inverse = inverse;
-		startMatch(s);
+		startMatch(s, previewFork);
 		party.sync(0, true);
 		panel = false;
 	}
@@ -412,7 +435,7 @@
 	}
 	function drawGrenade(s: Match, dt: number) {
 		const { grenade, signal, blast, targets, fx } = game;
-		const g = s.grenade;
+		const g = s.grenade && sameRoute(s, view, s.grenade.from) ? s.grenade : null;
 		warning = '';
 		markThrower = false;
 		if (!g) {
@@ -430,7 +453,7 @@
 			const target = g.to === view;
 			const back = g.returned !== null;
 			const hand = targets[g.from].pose.hand;
-			const end = relativeToStop(stage, offsets[g.to], -0.57);
+			const end = relativeToStop(stage, locationX(s, g.to), -0.57);
 			end.y = 0.16;
 			const start = spot(stage, g.from, elapsed).point;
 			start.y += 1.65;
@@ -496,7 +519,7 @@
 			tick(s, dt);
 			party.sync(now);
 		}
-		const key = [s.round, s.stage, s.wave].join('/');
+		const key = [s.round, s.stage, s.wave, divided(s.stage) ? s.teams[view] : 0].join('/');
 		const changed = key !== seen;
 		const newSector = !seen || s.stage !== stage || s.round !== Number(seen.split('/')[0]);
 		const oldPhase = phase;
@@ -583,16 +606,16 @@
 		if (attacker !== lastAttack && attacker >= 0 && s.victim === view) tone(900);
 		lastAttack = attacker;
 		if (rounds.advance(dt) && covered) {
-			const impact = relativeToStop(stage, offsets[view] + 0.1, -0.86);
+			const impact = relativeToStop(stage, locationX(s, view) + 0.1, -0.86);
 			impact.y = 1.14;
 			fx.sparks(impact);
 			sound?.distant();
 		}
-		if (s.bullet && lastBullet !== s.bullet.impact) {
+		if (s.bullet && sameRoute(s, view, s.bullet.from) && lastBullet !== s.bullet.impact) {
 			lastBullet = s.bullet.impact;
 			const shooter = targets[s.bullet.from].pose;
 			shooter.kick = 1;
-			const destination = relativeToStop(stage, offsets[s.bullet.to], -1.38);
+			const destination = relativeToStop(stage, locationX(s, s.bullet.to), -1.38);
 			destination.y = 1.62;
 			const from = shooter.muzzle.lengthSq()
 				? shooter.muzzle
@@ -607,6 +630,20 @@
 		}
 		const previous = changed ? elapsed : lastTime;
 		lastTime = elapsed;
+		const team = s.teams[view];
+		routeName = team ? 'B · 동쪽 부두' : 'A · 서쪽 부두';
+		routeText = '';
+		if (divided(stage)) {
+			const remaining = s.dead.reduce((n, dead, k) => n + Number(!dead && sameRoute(s, view, k)), 0);
+			const other = s.players.some((p, i) => p.active && p.life && s.teams[i] !== team)
+				? s.dead.filter((d) => !d).length - remaining
+				: 0;
+			routeText =
+				routeName +
+				'　' +
+				(remaining ? '잔여 ' + remaining : '확보') +
+				(other ? '　/　반대편 ' + other : '');
+		}
 		const traveling = phase === 'move' && stage < stops.length - 1;
 		const t = traveling ? ease((move - 0.48) / 2.77) : 0;
 		const gait = Math.sin(t * Math.PI),
@@ -624,7 +661,9 @@
 			dip = Math.sin(Math.PI * posture);
 		recoil *= Math.exp(-dt * 21);
 		shock *= Math.exp(-dt * 8);
-		const x = a.x + (b.x - a.x) * t,
+		const routeShift = (i: number) =>
+			road(stage, s.teams[i]) * (1 - t) + road(stage + 1, s.teams[i]) * t;
+		const x = a.x + (b.x - a.x) * t + routeShift(view),
 			z = a.z + (b.z - a.z) * t;
 		const lateral = offsets[view] + 0.13 * low + 0.045 * dip + 0.045 * Math.sin(steps) * gait;
 		const setback = 0.11 * low + 0.06 * dip + recoil * 0.035;
@@ -681,6 +720,10 @@
 		camera.updateMatrixWorld();
 		targets.forEach((target, i) => {
 			const { model, pose } = target;
+			if (!sameRoute(s, view, i)) {
+				model.visible = false;
+				return;
+			}
 			const dead = s.dead[i];
 			if (dead && !target.dead && !changed) {
 				const spark = model.position.clone();
@@ -721,7 +764,7 @@
 			) {
 				pose.kick = 1;
 				sound?.distant();
-				const miss = relativeToStop(stage, pose.side * 1.28, -0.95);
+				const miss = relativeToStop(stage, road(stage, team) + pose.side * 1.28, -0.95);
 				miss.y = 1.15;
 				rounds.launch(pose.muzzle, miss, false);
 			}
@@ -750,7 +793,10 @@
 		for (const [i, { model, pose: buddy }] of game.squad.entries()) {
 			const member = s.players[i],
 				ai = !member.active || !member.life;
-			model.visible = (role === 'pc' || i !== view) && (member.used || i === 1);
+			model.visible =
+				(role === 'pc' || i !== view) &&
+				(member.used || i === 1) &&
+				(traveling || !divided(stage) || s.teams[i] === team);
 			if (!model.visible) continue;
 			buddy.time = now * 0.001;
 			buddy.stride = ease(t * 7) * ease((1 - t) * 7);
@@ -765,7 +811,7 @@
 			if (phase === 'play' && !hiding && firing) {
 				buddy.kick = 1;
 				sound?.distant();
-				const impact = relativeToStop(stage, -0.34, -lanes[stage][2][1] + 0.32);
+				const impact = relativeToStop(stage, road(stage, team) - 0.34, -lanes[stage][2][1] + 0.32);
 				impact.y = 0.67;
 				fx.streak(buddy.muzzle, impact);
 			}
@@ -775,7 +821,7 @@
 				(i % 2 ? 1 : -1) * 1.1 * ease(t * 14) * (1 - ease((t - 0.32) * 3));
 			const lead = solo && i === 1 ? 3.02 : 2.65 + 0.18 * (i % 2);
 			model.position.set(
-				x + Math.cos(heading) * shift - Math.sin(heading) * lead,
+				x + routeShift(i) - routeShift(view) + Math.cos(heading) * shift - Math.sin(heading) * lead,
 				0,
 				z - Math.sin(heading) * shift - Math.cos(heading) * lead,
 			);
@@ -857,14 +903,22 @@
 				{Math.ceil(timer)}
 			</strong><b>{String(roster[view].score).padStart(6, '0')}</b>
 		</header>
-		{#if wave && phase === 'play'}<small class="wave">{wave}</small>{/if}
+		{#if (wave || routeText) && phase === 'play'}<small class="wave">{routeText} {wave}</small>{/if}
 		{#each labels as marker}
 			<span class="tag" style:left={marker.x + '%'} style:top={marker.y + '%'}>{marker.name}</span>
 		{/each}
 		{#if phase === 'move'}
 			<div class="transition">
 				<small>{stage === stops.length - 1 ? 'OPERATION COMPLETE' : 'SECTOR 0' + (stage + 2)}</small>
-				<div>{stage === stops.length - 1 ? '항만 확보' : zones[stage + 1]}</div>
+				<div>
+					{stage === stops.length - 1
+						? '항만 확보'
+						: stage + 1 === forkStart
+							? '경로 분기 · ' + routeName
+							: stage + 1 === mergeStage
+								? '합류 · ' + zones[stage + 1]
+								: zones[stage + 1]}
+				</div>
 			</div>
 		{:else if !spectator}
 			{#if markThrower && !covered}<span
@@ -954,9 +1008,13 @@
 		{/if}
 		{#if !guest || preview}
 			<p>
-				모바일　기울여 조준 · 왼쪽 엄폐 · 오른쪽 사격<br />PC　마우스 조준 · 우클릭 엄폐 · 좌클릭 사격
+				모바일　기울여 조준 · 왼쪽 {inverse ? '노출' : '엄폐'} · 오른쪽 사격<br />PC　마우스 조준 ·
+				우클릭 / Space {inverse ? '노출' : '엄폐'} · 좌클릭 사격
 			</p>
 			<label><input type="checkbox" bind:checked={inverse} /> 기본 엄폐 · 누르는 동안 노출</label>
+			{#if !guest}<label>
+					<input type="checkbox" bind:checked={previewFork} /> 분기 직전부터 시작
+				</label>{/if}
 			{#if guest}
 				<label>
 					감도 <input type="range" min=".1" max="2.5" step=".1" bind:value={gain} />

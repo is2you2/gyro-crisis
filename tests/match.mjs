@@ -12,12 +12,17 @@ import {
 	spot,
 	throwBack,
 	enemyRole,
+	locationX,
+	sameRoute,
 } from '../src/lib/match.ts';
 import { relativeToStop, stops, lanes } from '../src/lib/port.ts';
 
 function play(count) {
 	const s = initial();
-	s.players.forEach((p, i) => (p.active = i < count));
+	s.players.forEach((p, i) => {
+		p.active = i < count;
+		p.inverse = false;
+	});
 	startMatch(s);
 	return s;
 }
@@ -157,26 +162,27 @@ test('killing a grenadier interrupts the windup but not an airborne grenade', ()
 		[2, 3],
 	);
 });
-test('all five sectors have playable lanes and transition to mission clear', () => {
+test('all eight sectors have playable lanes and transition to mission clear', () => {
 	const s = play(1);
-	assert.equal(stops.length, 5);
+	assert.equal(stops.length, 8);
 	for (let stage = 0; stage < stops.length; stage++) {
 		assert.equal(s.stage, stage);
 		assert.equal(lanes[stage].length, 5);
 		advance(s, 45);
 		for (const i of [0, 3, 1, 2, 4]) {
+			if (!sameRoute(s, 0, i)) continue;
 			for (let n = 0; n < 50 && s.duck[i] > 0.5; n++) tick(s, 0.05);
 			assert.ok(enemyRole(stage, i));
-			const origin = relativeToStop(stage, 0, 0);
+			const origin = relativeToStop(stage, locationX(s, 0), 0);
 			origin.y = 1.73;
 			const target = spot(stage, i, s.elapsed).point;
 			target.y += 1.73 - 0.8 * s.duck[i];
 			assert.equal(fire(s, 0, target.sub(origin).normalize().toArray()), i);
 		}
-		advance(s, 70);
+		for (let step = 0; step < 160 && s.stage === stage && s.phase !== 'clear'; step++) tick(s, 0.05);
 	}
 	assert.equal(s.phase, 'clear');
-	assert.equal(s.players[0].score, 2500);
+	assert.equal(s.players[0].score, 3500);
 });
 test('solo death pauses the encounter, spends exactly one coin per revival and preserves progress', () => {
 	const s = play(1),
@@ -222,4 +228,55 @@ test('declining alone ends the game, while teammates can keep fighting and spect
 	assert.equal(chooseContinue(s, 0, false), true);
 	tick(s, 0.1);
 	assert.equal(s.phase, 'over');
+});
+test('default cover and fork preview split occupied slots even with a gap', () => {
+	const s = initial();
+	s.players[2].active = true;
+	startMatch(s, true);
+	assert.equal(s.phase, 'move');
+	assert.notEqual(s.teams[0], s.teams[2]);
+	advance(s, 70);
+	assert.equal(s.stage, 5);
+	assert.equal(s.players[2].cover, true);
+	assert.equal(fire(s, 2, [0, 0, -1]), undefined);
+	setCover(s, 2, false);
+	advance(s, 40);
+	assert.equal(s.grenade.to, 0);
+	const origin = relativeToStop(5, locationX(s, 2), 0);
+	origin.y = 1.73;
+	function aim(k) {
+		const v = spot(5, k, s.elapsed).point;
+		v.y += 1.34 - 0.8 * s.duck[k];
+		return v.sub(origin).normalize().toArray();
+	}
+	assert.equal(fire(s, 2, aim(2)), -1);
+	assert.equal(fire(s, 2, aim(3)), 3);
+});
+test('both routes must finish before advancing, empty lanes are skipped, then all players merge', () => {
+	const s = play(4);
+	startMatch(s, true);
+	advance(s, 70);
+	assert.deepEqual(s.teams, [0, 1, 0, 1]);
+	for (const stage of [5, 6]) {
+		assert.equal(s.stage, stage);
+		for (let wave = 0; wave < 3; wave++) {
+			s.dead = s.dead.map((_, k) => sameRoute(s, 0, k));
+			tick(s, 0.05);
+			assert.equal(s.phase, 'play');
+			assert.equal(s.wave, wave);
+			s.dead.fill(true);
+			tick(s, 0.05);
+		}
+		assert.equal(s.phase, 'move');
+		advance(s, 70);
+	}
+	assert.equal(s.stage, 7);
+	for (let i = 0; i < 4; i++) assert.ok(s.dead.every((_, k) => sameRoute(s, i, k)));
+	const pair = play(2);
+	startMatch(pair, true);
+	advance(pair, 70);
+	pair.players[1].active = false;
+	pair.dead = [true, true, true, false, false];
+	tick(pair, 0.05);
+	assert.equal(pair.wave, 1);
 });

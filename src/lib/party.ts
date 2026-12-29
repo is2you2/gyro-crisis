@@ -171,7 +171,7 @@ export class Party {
 			p.active = p.used = true;
 			if (!p.life) chooseContinue(s, index, true);
 			p.name = this.names.get(id) ?? '';
-			p.cover = p.inverse = m.inverse === true;
+			p.cover = p.inverse = m.inverse !== false;
 			p.posture = Number(p.cover);
 			this.sync(0, true);
 			return;

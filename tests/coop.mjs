@@ -80,7 +80,10 @@ try {
 	assert.match(url, /invite\/[a-f0-9]{12}$/);
 	await host.getByText('닫기', { exact: true }).click();
 	assert.equal(await host.getByRole('button', { name: '채팅' }).count(), 0);
-	await host.locator('input[type=checkbox]').press('Enter');
+	const posture = host.getByLabel(/기본 엄폐/);
+	assert.ok(await posture.isChecked());
+	await posture.press('Enter');
+	await posture.uncheck();
 	await host.locator('main').click({ position: { x: 8, y: 8 } });
 	await p.keyboard.press('Enter');
 	await p.waitForFunction(() => window.opened.length > 0);
@@ -99,6 +102,7 @@ try {
 				console.log('state', await g.locator('body').innerText());
 				throw e;
 			});
+		await g.getByLabel(/기본 엄폐/).uncheck();
 		await g.getByRole('button', { name: /참가 준비|난입하기/ }).click();
 		return g;
 	}
