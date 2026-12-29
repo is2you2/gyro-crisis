@@ -34,6 +34,7 @@
 		lanes,
 		stops,
 		relativeToStop,
+		squadCover,
 		divided,
 		road,
 		forkStart,
@@ -607,7 +608,7 @@
 		if (attacker !== lastAttack && attacker >= 0 && s.victim === view) tone(900);
 		lastAttack = attacker;
 		if (rounds.advance(dt) && covered) {
-			const impact = relativeToStop(stage, locationX(s, view) + 0.1, -0.86);
+			const impact = relativeToStop(stage, locationX(s, view), -squadCover.depth - 0.18);
 			impact.y = 1.14;
 			fx.sparks(impact);
 			sound?.distant();
@@ -616,7 +617,7 @@
 			lastBullet = s.bullet.impact;
 			const shooter = targets[s.bullet.from].pose;
 			shooter.kick = 1;
-			const destination = relativeToStop(stage, locationX(s, s.bullet.to), -1.38);
+			const destination = relativeToStop(stage, locationX(s, s.bullet.to), -0.12);
 			destination.y = 1.62;
 			const from = shooter.muzzle.lengthSq()
 				? shooter.muzzle
@@ -666,14 +667,34 @@
 			road(stage, s.teams[i]) * (1 - t) + road(stage + 1, s.teams[i]) * t;
 		const x = a.x + (b.x - a.x) * t + routeShift(view),
 			z = a.z + (b.z - a.z) * t;
-		const lateral = offsets[view] + 0.13 * low + 0.045 * dip + 0.045 * Math.sin(steps) * gait;
-		const setback = 0.11 * low + 0.06 * dip + recoil * 0.035;
-		// A short vault clears the concrete before the camera turns toward the next lane.
-		const vault = 0.37 * Math.exp(-(((t - 0.59) / 0.135) ** 2)) * gait;
-		camera.position.set(
-			x + Math.cos(heading) * lateral + Math.sin(heading) * setback,
-			1.73 - 0.86 * low - 0.055 * dip + vault + 0.05 * Math.sin(steps * 2) * gait,
-			z - Math.sin(heading) * lateral + Math.cos(heading) * setback,
+		// The camera and squad use the same firing line, including on split routes.
+		const traveled = Math.hypot(b.x - a.x, b.z - a.z) * t;
+		const vault =
+			ease(traveled / (squadCover.depth - 0.35)) *
+			(1 - ease((traveled - squadCover.depth - 0.45) / 1.5));
+		function placePlayer(
+			position: Vector3,
+			i: number,
+			duck: number,
+			height: number,
+			sway = 0,
+			kick = 0,
+		) {
+			const lateral = offsets[i] + 0.13 * duck + sway;
+			const setback = 0.11 * duck + kick;
+			position.set(
+				x + routeShift(i) - routeShift(view) + Math.cos(heading) * lateral + Math.sin(heading) * setback,
+				height,
+				z - Math.sin(heading) * lateral + Math.cos(heading) * setback,
+			);
+		}
+		placePlayer(
+			camera.position,
+			view,
+			low,
+			1.73 - 0.86 * low - 0.055 * dip + 0.55 * vault + 0.05 * Math.sin(steps * 2) * gait,
+			0.045 * dip + 0.045 * Math.sin(steps) * gait,
+			0.06 * dip + recoil * 0.035,
 		);
 		let yaw = 0,
 			pitch = 0;
@@ -708,14 +729,14 @@
 		);
 		if (role === 'pc' && inMission) {
 			const reverse = !traveling && Math.floor(elapsed / 6) % 2 === 1;
-			const side = 3.4 * Math.sin(now * 0.00038),
-				depth = reverse ? -9 : 2.4;
+			const side = offsets[view] * 0.5 + 2.6 * Math.sin(now * 0.00038),
+				depth = reverse ? -6 : 4.6;
 			camera.position.set(
 				x + Math.cos(heading) * side + Math.sin(heading) * depth,
-				reverse ? 2.3 : 5.2,
+				reverse ? 1.85 : 4.5,
 				z - Math.sin(heading) * side + Math.cos(heading) * depth,
 			);
-			const target = reverse ? 2.7 : 6;
+			const target = reverse ? 0.55 : 3.4;
 			camera.lookAt(x - Math.sin(heading) * target, 1, z - Math.cos(heading) * target);
 		} else camera.quaternion.slerp(q, 1 - Math.exp(-dt * (traveling ? 15 : 36)));
 		camera.updateMatrixWorld();
@@ -790,7 +811,6 @@
 			}
 		});
 		const names = [];
-		const solo = !s.players.slice(1).some((p) => p.used);
 		for (const [i, { model, pose: buddy }] of game.squad.entries()) {
 			const member = s.players[i],
 				ai = !member.active || !member.life;
@@ -800,9 +820,13 @@
 				(traveling || !divided(stage) || s.teams[i] === team);
 			if (!model.visible) continue;
 			buddy.time = now * 0.001;
-			buddy.stride = ease(t * 7) * ease((1 - t) * 7);
+			buddy.stride = ease(t * 7) * ease((1 - t) * 7) * (1 - vault);
 			const hiding = ai ? (elapsed + i * 0.37) % 4.1 > 3 && !traveling : member.cover && !traveling;
-			buddy.duck = Math.max(0, Math.min(1, buddy.duck + dt * (hiding ? 4 : -4)));
+			buddy.duck =
+				ai || traveling
+					? Math.max(0, Math.min(1, buddy.duck + dt * (hiding ? 4.75 : -4.2)))
+					: ease(member.posture);
+			buddy.duck = Math.max(buddy.duck, vault);
 			buddy.kick = Math.max(0, buddy.kick - 7 * dt);
 			buddy.cast =
 				s.grenade?.to === i && s.grenade.returned !== null
@@ -817,19 +841,14 @@
 				fx.streak(buddy.muzzle, impact);
 			}
 			shotCounts[i] = member.shots;
-			const shift =
-				(solo && i === 1 ? -2.03 : offsets[i]) -
-				(i % 2 ? 1 : -1) * 1.1 * ease(t * 14) * (1 - ease((t - 0.32) * 3));
-			const lead = solo && i === 1 ? 3.02 : 2.65 + 0.18 * (i % 2);
-			model.position.set(
-				x + routeShift(i) - routeShift(view) + Math.cos(heading) * shift - Math.sin(heading) * lead,
-				0,
-				z - Math.sin(heading) * shift - Math.cos(heading) * lead,
-			);
+			placePlayer(model.position, i, buddy.duck, 1.32 * vault);
+			model.scale.y = game.rigged ? 1 : 1 - 0.43 * buddy.duck;
 			model.rotation.y =
-				heading + Math.PI + (1 - buddy.stride) * (Math.atan2(shift, 7) + Math.sin(now * 0.002) * 0.14);
+				heading +
+				Math.PI +
+				(1 - buddy.stride) * (Math.atan2(offsets[i], 9) + Math.sin(now * 0.002) * 0.04);
 			const mark = model.position.clone();
-			mark.y = 2 - 0.7 * buddy.duck;
+			mark.y += 2 - 0.7 * buddy.duck;
 			mark.project(camera);
 			if (
 				Math.abs(mark.x) < 0.95 &&

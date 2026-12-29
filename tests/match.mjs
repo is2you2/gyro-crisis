@@ -47,13 +47,13 @@ test('four players share kills but have independent magazines and lives', () => 
 	);
 	assert.deepEqual(
 		s.players.map((p) => p.ammo),
-		[5, 5, 6, 6],
+		[8, 8, 9, 9],
 	);
 	setCover(s, 1, true);
 	assert.equal(fire(s, 1, aim(-1.65)), undefined);
 	advance(s, 12);
-	assert.equal(s.players[1].ammo, 6);
-	assert.equal(s.players[0].ammo, 5);
+	assert.equal(s.players[1].ammo, 9);
+	assert.equal(s.players[0].ammo, 8);
 	assert.equal(s.waves, 3);
 });
 test('invalid and spectator inputs do not consume ammunition', () => {
@@ -63,7 +63,7 @@ test('invalid and spectator inputs do not consume ammunition', () => {
 	fire(s, 1, [0, 0, -1]);
 	assert.deepEqual(
 		s.players.map((p) => p.ammo),
-		[6, 6, 6, 6],
+		[9, 9, 9, 9],
 	);
 });
 test('last shot remains dangerous until impact and only the target can take damage', () => {
@@ -110,7 +110,7 @@ test('a near miss consumes a round without snapping to the enemy', () => {
 	const miss = direction.clone();
 	miss.x += 0.25;
 	assert.equal(fire(s, 0, miss.normalize().toArray()), -1);
-	assert.equal(s.players[0].ammo, 5);
+	assert.equal(s.players[0].ammo, 8);
 	assert.equal(s.players[0].score, 0);
 	assert.equal(fire(s, 0, direction.normalize().toArray()), 0);
 });
@@ -202,7 +202,7 @@ test('solo death pauses the encounter, spends exactly one coin per revival and p
 		assert.equal(chooseContinue(s, 0, true), false);
 		assert.equal(p.coins, coins - 1);
 		assert.equal(p.life, 3);
-		assert.equal(p.ammo, 6);
+		assert.equal(p.ammo, 9);
 		assert.equal(p.score, 200);
 		assert.equal(s.dead[1], true);
 	}
@@ -293,11 +293,11 @@ test('both routes must finish before advancing, empty lanes are skipped, then al
 	tick(pair, 0.05);
 	assert.equal(pair.wave, 1);
 });
-test('six shots empty the magazine and reloading needs 0.3 seconds of continuous cover', () => {
+test('nine shots empty the magazine and reloading needs 0.3 seconds of continuous cover', () => {
 	const s = play(1);
 	tick(s, 0.05);
 	const shoot = () => fire(s, 0, [0, 0, -1]);
-	for (let i = 0; i < 6; i++) assert.equal(shoot(), -1);
+	for (let i = 0; i < 9; i++) assert.equal(shoot(), -1);
 	assert.equal(shoot(), undefined);
 	setCover(s, 0, true);
 	advance(s, 5);
@@ -307,5 +307,5 @@ test('six shots empty the magazine and reloading needs 0.3 seconds of continuous
 	advance(s, 5);
 	assert.equal(s.players[0].ammo, 0);
 	tick(s, 0.05);
-	assert.equal(s.players[0].ammo, 6);
+	assert.equal(s.players[0].ammo, 9);
 });

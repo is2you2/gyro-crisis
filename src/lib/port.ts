@@ -49,12 +49,13 @@ export function elevation(stage:number,index:number){
  if(stage===2&&index===4)return 1.75;
  return 0;
 }
+// Keep each firing position clear of the seams between concrete segments.
+export const squadCover={depth:1.17,scale:1.7,centers:[-2.45,.79,4.03]};
 for(let stage=0;stage<stops.length;stage++){
  const cover=lanes[stage].map(([x,d],i)=>[x+road(stage,enemyTeam(stage,i)),d,1.19,elevation(stage,i)]);
  for(const team of divided(stage)?[0,1]:[0]){
   const center=road(stage,team);
-  for(const x of [0,-3,3])cover.push([center+x,1.17,1.58,0]);
-  cover.push([center-2.03,3.95,1.23,0]);
+  for(const x of squadCover.centers)cover.push([center+x,squadCover.depth,squadCover.scale,0]);
  }
  for(const [x,depth,scale,height] of cover){
   const p=relativeToStop(stage,x,-depth);

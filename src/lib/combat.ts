@@ -69,13 +69,15 @@ export function combatRig(body:T.Object3D, mesh:T.SkinnedMesh, clip:T.AnimationC
   mesh.skeleton.bones.forEach((b,i)=>b.quaternion.copy(base[i]));
   if(stride>0){run.setEffectiveWeight(stride);mixer.update(dt*1.15)}
   if(stride<.01){
-   hips.position.y-=.035+.59*duck+.35*death;
+   // Lower the pelvis according to the bent leg length, keeping the soles grounded.
+   const crouch=.28+duck*1.02;
+   hips.position.y-=.018+.82*(Math.cos(.28)-Math.cos(crouch))+.35*death;
    hips.position.z-=.16*duck;
    for(const {sign,thigh,shin,foot} of limbs){
-    const flex=.28+duck*1.02+death*.53+Math.max(0,sign*step)*.29;
+    const flex=crouch+death*.53+Math.max(0,sign*step)*.29;
     aim(thigh,shin,sign*.22+step*.31,-Math.cos(flex),Math.sin(flex));
     aim(shin,foot,sign*.11,-Math.cos(flex),-Math.sin(flex));
-    bend(foot,-.07,0);
+    bend(foot,-.07-(crouch-.28),0);
    }
   }
   bend(spine,lean,step*.16+draw*.22-sweep*.25+side*(.04+death*.65+flinch*.2));
