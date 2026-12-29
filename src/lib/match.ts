@@ -1,8 +1,23 @@
-import { Vector3 } from 'three';
+import { Ray, Sphere, Vector3 } from 'three';
 import { elevation, lanes, relativeToStop, stops } from './port.js';
 import { ease } from './combat.js';
 import { dangerFlight } from './rounds.js';
 
+const squads = [
+	['rifle', 'rifle', 'rifle', 'rifle', 'rifle'],
+	['rifle', 'rush', 'grenadier', 'sniper', 'rifle'],
+	['sniper', 'rush', 'rifle', 'grenadier', 'sniper'],
+	['sniper', 'rush', 'grenadier', 'rush', 'rifle'],
+	['grenadier', 'rifle', 'sniper', 'rush', 'rush'],
+] as const;
+export function enemyRole(stage: number, index: number) {
+	return squads[stage][index];
+}
+export const windup = 1.15,
+	flight = 0.95,
+	fuse = 2.2,
+	returnFlight = 0.85;
+type Grenade = { from: number; to: number; release: number; returned: number | null };
 export const offsets = [0, -1.65, 1.65, 3.15];
 export const callsigns = ['P1', 'P2', 'P3', 'P4'];
 export function player() {
@@ -37,6 +52,8 @@ export function initial() {
 		attack: 4,
 		attacker: -1,
 		victim: 0,
+		grenade: null as Grenade | null,
+		nextThrow: 2,
 		bullet: null as null | { from: number; to: number; impact: number },
 		players,
 		dead: [false, false, false, false, false],
@@ -48,7 +65,9 @@ export function spot(stage: number, i: number, elapsed: number) {
 	const [x, d, delay] = lanes[stage][i];
 	const entry = ease((elapsed - delay) / 0.78);
 	const distance = d + 0.9 + 2.45 * (1 - entry);
-	const lateral = x + (1 - entry) * (i % 2 ? 1 : -1) * 0.83;
+	const rush = enemyRole(stage, i) === 'rush';
+	const step = rush ? Math.sin(Math.max(0, elapsed - delay - 0.78) * 3) * 0.72 : 0;
+	const lateral = x + step + (1 - entry) * (i % 2 ? 1 : -1) * 0.83;
 	const point = relativeToStop(stage, lateral, -distance);
 	point.y = elevation(stage, i);
 	return { point, distance, lateral };
@@ -80,6 +99,8 @@ function deploy(s: Match) {
 	s.dead.fill(false);
 	s.duck.fill(0);
 	s.elapsed = 0;
+	s.grenade = null;
+	s.nextThrow = 2;
 	s.attack = 4;
 	s.attacker = -1;
 	s.bullet = null;
@@ -107,20 +128,25 @@ export function fire(s: Match, i: number, direction: unknown) {
 	origin.y = 1.73;
 	p.ammo--;
 	p.shots++;
-	let best = 0.027,
+	const ray = new Ray(origin, aim.normalize());
+	const forward = -aim.x * Math.sin(yaw) - aim.z * Math.cos(yaw);
+	const body = new Sphere(new Vector3(), 0.16);
+	const hit = new Vector3();
+	let best = Infinity,
 		chosen = -1;
 	for (let k = 0; k < 5; k++) {
 		const [, depth, delay] = lanes[s.stage][k];
 		if (s.dead[k] || s.elapsed < delay) continue;
-		const { point, distance } = spot(s.stage, k, s.elapsed);
+		const { point } = spot(s.stage, k, s.elapsed);
 		for (const y of [1.1, 1.34, 1.6, 1.73]) {
-			const v = point.clone();
-			v.y += y - 0.8 * s.duck[k];
-			if (origin.y + ((v.y - origin.y) * depth) / distance < 0.92 + point.y) continue;
-			v.sub(origin);
-			const error = v.angleTo(aim) - Math.atan(0.16 / v.length());
-			if (error < best) {
-				best = error;
+			body.center.copy(point);
+			body.center.y += y - 0.8 * s.duck[k];
+			if (!ray.intersectSphere(body, hit)) continue;
+			// Test the actual line of fire at the front of the enemy's cover.
+			if (origin.y + (aim.y * depth) / forward < 0.92 + point.y) continue;
+			const distance = origin.distanceToSquared(hit);
+			if (distance < best) {
+				best = distance;
 				chosen = k;
 			}
 		}
@@ -128,6 +154,10 @@ export function fire(s: Match, i: number, direction: unknown) {
 	if (chosen >= 0) {
 		s.dead[chosen] = true;
 		p.score += 100;
+		if (s.grenade?.from === chosen && s.elapsed < s.grenade.release) {
+			s.grenade = null;
+			s.attack = s.elapsed + 2;
+		}
 		if (s.attacker === chosen) {
 			s.attacker = -1;
 			s.attack = s.elapsed + 3;
@@ -135,11 +165,46 @@ export function fire(s: Match, i: number, direction: unknown) {
 	}
 	return chosen;
 }
+export function throwBack(s: Match, i: number) {
+	const g = s.grenade;
+	if (
+		!g ||
+		g.to !== i ||
+		g.returned !== null ||
+		!alive(s, i) ||
+		!s.players[i].cover ||
+		s.phase !== 'play'
+	)
+		return false;
+	const age = s.elapsed - g.release;
+	if (age < flight || age >= flight + fuse) return false;
+	g.returned = s.elapsed;
+	return true;
+}
+function updateGrenade(s: Match) {
+	const g = s.grenade;
+	if (!g) return;
+	if (g.returned !== null) {
+		if (s.elapsed < g.returned + returnFlight) return;
+		if (!s.dead[g.from]) {
+			s.dead[g.from] = true;
+			s.players[g.to].score += 100;
+		}
+	} else {
+		if ((s.elapsed < g.release && s.dead[g.from]) || !alive(s, g.to)) {
+			s.grenade = null;
+			return;
+		}
+		if (s.elapsed < g.release + flight + fuse) return;
+		s.players[g.to].life--;
+	}
+	s.grenade = null;
+}
 export function tick(s: Match, dt: number) {
 	if (s.phase === 'move') {
 		s.move += dt;
-		if (s.move > (s.stage === 2 ? 1.65 : 3.25)) {
-			if (s.stage === 2) s.phase = 'clear';
+		if (s.move > (s.stage === stops.length - 1 ? 1.65 : 3.25)) {
+			if (s.stage === stops.length - 1) s.phase = 'clear';
 			else {
 				s.stage++;
 				enter(s);
@@ -162,12 +227,14 @@ export function tick(s: Match, dt: number) {
 		if (p.active && p.life && !p.cover) p.life--;
 		s.bullet = null;
 	}
+	updateGrenade(s);
 	if (!s.players.some((p) => p.active && p.life)) {
 		s.phase = 'over';
+		s.grenade = null;
 		s.bullet = null;
 		return;
 	}
-	if (!s.bullet && s.dead.every(Boolean)) {
+	if (!s.bullet && !s.grenade && s.dead.every(Boolean)) {
 		if (s.wave + 1 < s.waves) {
 			s.wave++;
 			deploy(s);
@@ -180,18 +247,45 @@ export function tick(s: Match, dt: number) {
 	for (let i = 0; i < 5; i++) {
 		const age = s.elapsed - lanes[s.stage][i][2],
 			cycle = (age + i * 0.79) % 4.7;
-		const retreat = !s.dead[i] && i !== s.attacker && age > 1 && cycle > 3.1 && cycle < 4.35;
+		const role = enemyRole(s.stage, i);
+		const retreat =
+			!s.dead[i] &&
+			i !== s.attacker &&
+			age > 1 &&
+			cycle > (role === 'sniper' ? 2.35 : role === 'rush' ? 3.9 : 3.1) &&
+			cycle < 4.35 &&
+			!(s.grenade?.from === i && s.elapsed < s.grenade.release + 0.5);
 		s.duck[i] = Math.max(0, Math.min(1, s.duck[i] + dt * (retreat ? 3.9 : -3.25)));
 	}
-	if (s.bullet) return;
+	if (s.bullet || s.grenade) return;
+	if (s.attacker < 0 && s.elapsed >= s.nextThrow) {
+		const from = s.dead.findIndex(
+			(dead, i) =>
+				!dead && enemyRole(s.stage, i) === 'grenadier' && s.elapsed >= lanes[s.stage][i][2] + 0.78,
+		);
+		if (from >= 0) {
+			while (!alive(s, s.victim)) s.victim = (s.victim + 1) % 4;
+			const release = s.elapsed + windup;
+			s.grenade = { from, to: s.victim, release, returned: null };
+			s.victim = (s.victim + 1) % 4;
+			s.nextThrow = release + 9;
+			s.attack = release + flight + fuse + 1.7;
+			return;
+		}
+	}
+
 	if (s.attacker >= 0 && !alive(s, s.victim)) {
 		s.attacker = -1;
 		s.attack = s.elapsed + 1.6;
 	}
 	if (s.attacker < 0 && s.elapsed >= s.attack - dangerFlight - 0.65) {
-		s.attacker = s.dead.findIndex(
-			(dead, i) => !dead && s.duck[i] < 0.76 && s.elapsed > lanes[s.stage][i][2] + 0.78,
-		);
+		const ready = (i: number) =>
+			!s.dead[i] &&
+			enemyRole(s.stage, i) !== 'grenadier' &&
+			s.duck[i] < 0.76 &&
+			s.elapsed > lanes[s.stage][i][2] + 0.78;
+		s.attacker = s.dead.findIndex((_, i) => ready(i) && enemyRole(s.stage, i) === 'sniper');
+		if (s.attacker < 0) s.attacker = s.dead.findIndex((_, i) => ready(i));
 		while (!alive(s, s.victim)) s.victim = (s.victim + 1) % 4;
 	}
 	if (s.attacker >= 0 && s.elapsed >= s.attack - dangerFlight) {

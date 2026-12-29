@@ -22,6 +22,8 @@ export function effects(ctx:AudioContext){
  return {
   fire(){pulse(3400,.13,.65);pulse(580,.36,.85);pulse(175,.22,.45,0,true);pulse(1600,.27,.15,.08)},
   distant(){pulse(1200,.2,.23);pulse(200,.15,.18,0,true)},
+  toss(){pulse(750,.24,.35);pulse(3900,.09,.3,.03)},
+  blast(){pulse(135,.75,.84,0,true);pulse(900,.48,.86);pulse(240,.48,.8,.06)},
   duck(){pulse(550,.28,.22);pulse(2300,.09,.24,.065)},
   load(){pulse(1500,.085,.48);pulse(4300,.09,.33,.085);pulse(860,.1,.65,.12)},
   step(){pulse(380,.17,.28);pulse(130,.1,.14,0,true)},

@@ -141,7 +141,7 @@ try {
 	await guest.locator('.aim').waitFor();
 	await guest.locator('header').getByText(/P2/).waitFor();
 	await guest.locator('strong').getByText('43').waitFor();
-	await guest.locator('canvas').click({ position: { x: 333, y: 183 } });
+	await guest.locator('canvas').click({ position: { x: 322, y: 183 } });
 	await guest.getByText('11 / 12').waitFor();
 	await guest.getByText('000100').waitFor();
 	await host.getByText('000000').waitFor();

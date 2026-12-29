@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { initial, startMatch, fire, tick, setCover, spot } from '../src/lib/match.ts';
-import { relativeToStop } from '../src/lib/port.ts';
+import {
+	initial,
+	startMatch,
+	fire,
+	tick,
+	setCover,
+	spot,
+	throwBack,
+	enemyRole,
+} from '../src/lib/match.ts';
+import { relativeToStop, stops, lanes } from '../src/lib/port.ts';
 
 function play(count) {
 	const s = initial();
@@ -51,7 +60,7 @@ test('invalid and spectator inputs do not consume ammunition', () => {
 });
 test('last shot remains dangerous until impact and only the target can take damage', () => {
 	const s = play(2);
-	advance(s, 68);
+	advance(s, 72);
 	assert.equal(s.bullet.to, 0);
 	s.dead.fill(true);
 	advance(s, 16);
@@ -68,7 +77,9 @@ test('last shot remains dangerous until impact and only the target can take dama
 });
 test('cover after launch works and game over requires all humans down', () => {
 	const s = play(2);
-	advance(s, 70);
+	advance(s, 72);
+	assert.equal(s.bullet.to, 0);
+	assert.ok(Math.abs(s.bullet.impact - s.elapsed - 0.45) < 0.001);
 	setCover(s, 0, true);
 	advance(s, 14);
 	assert.equal(s.players[0].life, 3);
@@ -78,4 +89,88 @@ test('cover after launch works and game over requires all humans down', () => {
 	s.players[1].active = false;
 	tick(s, 0.01);
 	assert.equal(s.phase, 'over');
+});
+test('a near miss consumes a round without snapping to the enemy', () => {
+	const s = play(1);
+	advance(s, 32);
+	const origin = relativeToStop(0, 0, 0);
+	origin.y = 1.73;
+	const target = spot(0, 0, s.elapsed).point;
+	target.y += 1.34;
+	const direction = target.sub(origin);
+	const miss = direction.clone();
+	miss.x += 0.25;
+	assert.equal(fire(s, 0, miss.normalize().toArray()), -1);
+	assert.equal(s.players[0].ammo, 11);
+	assert.equal(s.players[0].score, 0);
+	assert.equal(fire(s, 0, direction.normalize().toArray()), 0);
+});
+function grenadierMatch() {
+	const s = play(2);
+	s.stage = 1;
+	advance(s, 44);
+	assert.equal(s.grenade.from, 2);
+	assert.equal(s.grenade.to, 0);
+	return s;
+}
+test('only the covered target can return a landed grenade, even with an empty magazine', () => {
+	const s = grenadierMatch();
+	setCover(s, 0, true);
+	assert.equal(throwBack(s, 0), false);
+	advance(s, 40);
+	setCover(s, 0, false);
+	assert.equal(throwBack(s, 0), false);
+	setCover(s, 1, true);
+	assert.equal(throwBack(s, 1), false);
+	setCover(s, 0, true);
+	s.players[0].ammo = 0;
+	assert.equal(throwBack(s, 0), true);
+	assert.equal(throwBack(s, 0), false);
+	advance(s, 18);
+	assert.equal(s.grenade, null);
+	assert.equal(s.players[0].life, 3);
+	assert.equal(s.players[0].score, 100);
+	assert.equal(s.dead[2], true);
+});
+test('killing a grenadier interrupts the windup but not an airborne grenade', () => {
+	const s = grenadierMatch();
+	const origin = relativeToStop(1, 0, 0);
+	origin.y = 1.73;
+	const target = spot(1, 2, s.elapsed).point;
+	target.y += 1.34;
+	assert.equal(fire(s, 0, target.sub(origin).normalize().toArray()), 2);
+	assert.equal(s.grenade, null);
+	const after = grenadierMatch();
+	advance(after, 24);
+	after.dead.fill(true);
+	setCover(after, 0, true);
+	advance(after, 50);
+	assert.equal(after.wave, 0);
+	advance(after, 10);
+	assert.equal(after.wave, 1);
+	assert.deepEqual(
+		after.players.slice(0, 2).map((p) => p.life),
+		[2, 3],
+	);
+});
+test('all five sectors have playable lanes and transition to mission clear', () => {
+	const s = play(1);
+	assert.equal(stops.length, 5);
+	for (let stage = 0; stage < stops.length; stage++) {
+		assert.equal(s.stage, stage);
+		assert.equal(lanes[stage].length, 5);
+		advance(s, 45);
+		for (const i of [0, 3, 1, 2, 4]) {
+			for (let n = 0; n < 50 && s.duck[i] > 0.5; n++) tick(s, 0.05);
+			assert.ok(enemyRole(stage, i));
+			const origin = relativeToStop(stage, 0, 0);
+			origin.y = 1.73;
+			const target = spot(stage, i, s.elapsed).point;
+			target.y += 1.73 - 0.8 * s.duck[i];
+			assert.equal(fire(s, 0, target.sub(origin).normalize().toArray()), i);
+		}
+		advance(s, 70);
+	}
+	assert.equal(s.phase, 'clear');
+	assert.equal(s.players[0].score, 2500);
 });

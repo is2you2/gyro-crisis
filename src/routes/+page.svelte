@@ -1,7 +1,22 @@
 <script lang="ts">
 	import { Party, type Role } from '#lib/party.js';
 	import type { ConnectionState } from '#lib/session.js';
-	import { initial, fire, tick, startMatch, setCover, offsets, spot, type Match } from '#lib/match.js';
+	import {
+		initial,
+		fire,
+		enemyRole,
+		throwBack,
+		flight,
+		fuse,
+		windup,
+		returnFlight,
+		tick,
+		startMatch,
+		setCover,
+		offsets,
+		spot,
+		type Match,
+	} from '#lib/match.js';
 	import { onMount } from 'svelte';
 	import { Quaternion, Euler, Vector3, Vector2, Raycaster } from 'three';
 	import { dangerFlight } from '#lib/rounds.js';
@@ -26,7 +41,7 @@
 		gyro = $state(false);
 	let cx = $state(50),
 		cy = $state(50);
-	const zones = ['크레인 진입로', '컨테이너 야적장', '03 창고'];
+	const zones = ['크레인 진입로', '컨테이너 야적장', '03 창고', '동부 하역장', '북측 수송 게이트'];
 	let elapsed = 0,
 		move = 0,
 		last = 0,
@@ -271,7 +286,20 @@
 		party.sync(0, true);
 		panel = false;
 	}
+	let grenadeX = $state(0),
+		grenadeY = $state(0),
+		markThrower = $state(false);
+	let cancelled = false,
+		warning = $state(''),
+		beep = -1,
+		blastTime = 0;
+	const releasePoint = new Vector3();
 	function shoot() {
+		if (covered && !spectator && phase === 'play' && !focus && !panel && !pairing) {
+			if (guest) party.input({ type: 'return' });
+			else throwBack(party.state, slot);
+			return;
+		}
 		if (
 			focus ||
 			panel ||
@@ -301,6 +329,10 @@
 		covered = incoming;
 		if (guest) party.input({ type: 'cover', value: covered });
 		else setCover(party.state, 0, covered);
+	}
+	// A second mouse button does not dispatch another pointerdown while the first is held.
+	function chord(e: MouseEvent) {
+		if (e.button === 0 && (e.buttons & 2)) shoot();
 	}
 	function pointer(e: PointerEvent) {
 		if (phase !== 'play' || spectator || focus || panel || pairing) return;
@@ -363,6 +395,81 @@
 		else held.delete(-1);
 		stance();
 	}
+	function drawGrenade(s: Match, dt: number) {
+		const { grenade, signal, blast, targets, fx } = game;
+		const g = s.grenade;
+		warning = '';
+		markThrower = false;
+		if (!g) {
+			if (grenade.visible && !cancelled) {
+				blast.position.copy(grenade.position);
+				blastTime = 0.34;
+				fx.sparks(blast.position);
+				sound?.blast();
+			}
+			grenade.visible = false;
+			beep = -1;
+		} else {
+			const age = s.elapsed - g.release;
+			cancelled = s.elapsed < g.release;
+			const target = g.to === view;
+			const back = g.returned !== null;
+			const hand = targets[g.from].pose.hand;
+			const end = relativeToStop(stage, offsets[g.to], -0.57);
+			end.y = 0.16;
+			const start = spot(stage, g.from, elapsed).point;
+			start.y += 1.65;
+			if (age < 0 || !grenade.visible) {
+				releasePoint.copy(hand.lengthSq() ? hand : start);
+				if (age >= 0) releasePoint.copy(start);
+			}
+			grenade.visible = true;
+			grenade.rotation.z = age * 8;
+			signal.color.setHex(back ? 0x62ffcb : Math.sin(age * 25) > 0 ? 0xff3000 : 0xffed7e);
+			if (age < 0) {
+				grenade.position.copy(releasePoint);
+				const marker = start.clone();
+				marker.y += 0.65;
+				marker.project(game.camera);
+				markThrower = Math.abs(marker.x) < 1 && Math.abs(marker.z) < 1;
+				grenadeX = 50 + marker.x * 50;
+				grenadeY = 50 - marker.y * 50;
+				if (target) warning = '수류탄 준비 · 투척병을 저지하세요';
+			} else {
+				const t = Math.min(
+					1,
+					back ? (elapsed - g.returned!) / returnFlight : (elapsed - g.release) / flight,
+				);
+				grenade.position.copy(back ? end : releasePoint).lerp(back ? start : end, t);
+				grenade.position.y += 4 * t * (1 - t) * (back ? 2.4 : 2);
+				if (!back && age >= flight) {
+					const landed = age - flight;
+					grenade.position.y += Math.abs(Math.sin(landed * 13)) * 0.26 * Math.exp(-landed * 4);
+				}
+				const left = Math.max(0, fuse + flight - age);
+				if (target) {
+					warning = back
+						? '되던지기 성공'
+						: age < flight
+							? '수류탄 접근 · 엄폐하세요'
+							: (covered ? '사격으로 되던지기' : '엄폐 후 사격으로 되던지기') + ' · ' + left.toFixed(1);
+					const pulse = Math.ceil(left * 3);
+					if (!back && beep !== pulse) {
+						beep = pulse;
+						tone(left < 1 ? 1380 : 880);
+					}
+				}
+				if (back && beep !== -2) {
+					beep = -2;
+					sound?.toss();
+				}
+			}
+		}
+		blastTime = Math.max(0, blastTime - dt);
+		blast.visible = blastTime > 0;
+		blast.scale.setScalar(0.5 + (0.34 - blastTime) * 9);
+		blast.material.opacity = blastTime * 2;
+	}
 	function frame(now: number) {
 		const dt = Math.min(0.1, (now - last) / 1000);
 		last = now;
@@ -384,6 +491,8 @@
 			lastBullet = -1;
 			lastAttack = -1;
 			rounds.clear();
+			game.grenade.visible = false;
+			beep = -1;
 			if (newSector) {
 				center();
 				held.clear();
@@ -473,7 +582,7 @@
 		}
 		const previous = changed ? elapsed : lastTime;
 		lastTime = elapsed;
-		const traveling = phase === 'move' && stage < 2;
+		const traveling = phase === 'move' && stage < stops.length - 1;
 		const t = traveling ? ease((move - 0.48) / 2.77) : 0;
 		const gait = Math.sin(t * Math.PI),
 			steps = t * 9 * Math.PI;
@@ -482,7 +591,7 @@
 			sound?.step();
 		}
 		const a = stops[stage],
-			b = stops[Math.min(2, stage + 1)];
+			b = stops[Math.min(stops.length - 1, stage + 1)];
 		const heading = a.yaw + (b.yaw - a.yaw) * ease((t - 0.38) / 0.61);
 		const crouch = covered && phase === 'play';
 		posture = Math.max(0, Math.min(1, posture + dt * (crouch ? 4.75 : -4.2)));
@@ -554,9 +663,11 @@
 				fx.sparks(spark);
 			}
 			target.dead = dead;
-			const [lane, depth, delay] = lanes[stage][i];
+			const role = enemyRole(stage, i);
+			pose.role = role;
+			const delay = lanes[stage][i][2];
 			const age = phase === 'ready' ? 4 : elapsed - delay;
-			const entry = ease(age / 0.78);
+
 			model.visible = age >= 0 && (!dead || pose.fall < 1.6);
 			pose.time = now * 0.001 + i;
 			pose.stride = dead ? 0 : 1 - ease((age - 0.52) / 0.26);
@@ -564,15 +675,23 @@
 			if (dead) pose.fall += dt;
 			const cycle = (age + i * 0.79) % 4.7;
 			pose.duck = s.duck[i];
+			const throwing = s.grenade?.from === i && !dead;
+			pose.cast = throwing ? Math.max(0, 1 + (elapsed - s.grenade!.release) / windup) : 0;
+			pose.step =
+				role === 'rush' && !dead ? Math.cos(Math.max(0, age - 0.78) * 3) * ease(age - 0.78) : 0;
+			pose.brace = role === 'sniper' && !dead ? (i === attacker ? 1 : 0.55) * (1 - pose.duck) : 0;
 			pose.windup = i === attacker ? 0.58 + 0.4 * Math.sin(elapsed * 27) : 0;
 			pose.kick = Math.max(0, pose.kick - 6 * dt);
 			if (
 				!dead &&
+				!throwing &&
+				role !== 'grenadier' &&
 				pose.duck < 0.45 &&
 				i !== attacker &&
 				age > 1 &&
-				cycle > 1.95 &&
-				cycle - (elapsed - previous) <= 1.95 &&
+				(role === 'rush' ? [1.65, 1.84, 2.03] : [1.95]).some(
+					(at) => cycle > at && cycle - (elapsed - previous) <= at,
+				) &&
 				phase === 'play'
 			) {
 				pose.kick = 1;
@@ -581,11 +700,10 @@
 				miss.y = 1.15;
 				rounds.launch(pose.muzzle, miss, false);
 			}
-			const offset = (1 - entry) * pose.side * 0.83;
-			const distance = depth + 0.9 + (1 - entry) * 2.45;
-			model.position.copy(relativeToStop(stage, lane + offset, -distance));
+			const { point, lateral, distance } = spot(stage, i, phase === 'ready' ? 4 : elapsed - pose.fall);
+			model.position.copy(point);
 			const fall = ease(pose.fall / 0.65);
-			model.rotation.set(0, a.yaw - Math.atan2(lane + offset, distance), 0, 'YXZ');
+			model.rotation.set(0, a.yaw - Math.atan2(lateral, distance), 0, 'YXZ');
 			model.rotateX(-1.4 * fall);
 			model.rotateZ(pose.side * 0.39 * fall);
 			model.position.y = elevation(stage, i) + fall * 0.14;
@@ -614,6 +732,10 @@
 			const hiding = ai ? (elapsed + i * 0.37) % 4.1 > 3 && !traveling : member.cover && !traveling;
 			buddy.duck = Math.max(0, Math.min(1, buddy.duck + dt * (hiding ? 4 : -4)));
 			buddy.kick = Math.max(0, buddy.kick - 7 * dt);
+			buddy.cast =
+				s.grenade?.to === i && s.grenade.returned !== null
+					? 0.75 + (elapsed - s.grenade.returned) * 2
+					: 0;
 			const firing = ai ? elapsed % 1.34 < dt : shotCounts[i] !== member.shots;
 			if (phase === 'play' && !hiding && firing) {
 				buddy.kick = 1;
@@ -652,6 +774,7 @@
 		}
 		labels = names;
 		game.update(dt);
+		drawGrenade(s, dt);
 		renderer.render(scene, camera);
 	}
 	onMount(() => {
@@ -691,6 +814,7 @@
 <svelte:window onkeydown={key} onkeyup={key} />
 <canvas
 	bind:this={canvas}
+	onmousedown={chord}
 	onpointerdown={pointer}
 	onpointermove={aim}
 	onpointerup={release}
@@ -710,10 +834,18 @@
 		{/each}
 		{#if phase === 'move'}
 			<div class="transition">
-				<small>{stage === 2 ? 'OPERATION COMPLETE' : 'SECTOR 0' + (stage + 2)}</small>
-				<div>{stage === 2 ? '항만 확보' : zones[stage + 1]}</div>
+				<small>{stage === stops.length - 1 ? 'OPERATION COMPLETE' : 'SECTOR 0' + (stage + 2)}</small>
+				<div>{stage === stops.length - 1 ? '항만 확보' : zones[stage + 1]}</div>
 			</div>
 		{:else if !spectator}
+			{#if markThrower && !covered}<span
+					class="tag thrower"
+					style:left={grenadeX + '%'}
+					style:top={grenadeY + '%'}
+				>
+					투척병
+				</span>{/if}
+			{#if warning}<div class="grenade-warning">{warning}</div>{/if}
 			{#if !covered && posture <= 0.32}
 				<div class={['aim', { confirmed }]} style:left={cx + '%'} style:top={cy + '%'}>•</div>
 				{#if attacker >= 0 && threatened}<div
@@ -723,7 +855,7 @@
 					>
 						!
 					</div>{/if}
-				{#if !ammo}<h2>엄폐하여 재장전</h2>{/if}
+				{#if !ammo && !warning}<h2>엄폐하여 재장전</h2>{/if}
 			{/if}
 			<footer>
 				<b>
@@ -1199,6 +1331,22 @@
 	aside input {
 		min-width: 0;
 		padding: 8px;
+	}
+	.tag.thrower {
+		background: #9f3205;
+		border-color: #ffb739;
+	}
+	.grenade-warning {
+		position: absolute;
+		bottom: 22%;
+		left: 50%;
+		transform: translateX(-50%);
+		background: #441207e8;
+		color: #fff5d3;
+		border-left: 5px solid #ffad27;
+		padding: 8px 14px;
+		font-size: clamp(14px, 2.3vw, 21px);
+		white-space: nowrap;
 	}
 	.wave {
 		position: absolute;

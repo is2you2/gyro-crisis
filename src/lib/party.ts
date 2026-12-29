@@ -1,4 +1,4 @@
-import { initial, alive, fire, setCover, type Match } from './match.js';
+import { initial, alive, fire, throwBack, setCover, type Match } from './match.js';
 import { Session, type ConnectionState } from './session.js';
 import type { EventMessage } from '../../works/remote-play-sdk.js';
 
@@ -199,6 +199,7 @@ export class Party {
 		)
 			return;
 		if (m.type === 'cover' && typeof m.value === 'boolean') setCover(s, i, m.value);
+		if (m.type === 'return' && m.wave === s.wave) throwBack(s, i);
 		if (m.type === 'fire' && m.wave === s.wave) {
 			const now = performance.now();
 			if (now - (this.lastShot.get(id) ?? -Infinity) < 55) return;

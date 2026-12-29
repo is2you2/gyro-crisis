@@ -2,7 +2,7 @@ import * as T from 'three';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export function motion(){
- return {duck:0, stride:0, kick:0, fall:0, time:0, side:1, windup:0,muzzle:new T.Vector3()};
+ return {role:"rifle" as "rifle"|"sniper"|"rush"|"grenadier",cast:0,brace:0,step:0,hand:new T.Vector3(),duck:0, stride:0, kick:0, fall:0, time:0, side:1, windup:0,muzzle:new T.Vector3()};
 }
 export type Motion = ReturnType<typeof motion>;
 export const ease=(v:number)=>T.MathUtils.smoothstep(v,0,1);
@@ -57,9 +57,12 @@ export function combatRig(body:T.Object3D, mesh:T.SkinnedMesh, clip:T.AnimationC
  const grip=new T.Vector3();
  body.add(gun);gun.add(flame);
  return (dt:number)=>{
-  const {duck,kick,fall,stride,time,side,windup}=pose;
+  const {cast,brace,step,duck,kick,fall,stride,time,side,windup}=pose;
   const death=ease(fall/.64),flinch=Math.sin(Math.min(1,fall/.24)*Math.PI);
-  const lean=duck*.79+.12+Math.sin(time*3)*.017-kick*.13-flinch*.52;
+  // Wind up, release at cast=1, then recover with the arm extended.
+  const draw=ease(cast/.65)*(1-ease((cast-.72)/.28));
+  const sweep=ease((cast-.72)/.28)*(1-ease((cast-1)/.45));
+  const lean=-draw*.38+sweep*.46+brace*.18+duck*.79+.12+Math.sin(time*3)*.017-kick*.13-flinch*.52;
   body.getWorldQuaternion(rootQ);
   // Restore bind pose before applying an absolute run weight and additive upper-body pose.
   hips.position.copy(rest);
@@ -69,23 +72,30 @@ export function combatRig(body:T.Object3D, mesh:T.SkinnedMesh, clip:T.AnimationC
    hips.position.y-=.035+.59*duck+.35*death;
    hips.position.z-=.16*duck;
    for(const {sign,thigh,shin,foot} of limbs){
-    const flex=.28+duck*1.02+death*.53;
-    aim(thigh,shin,sign*.22,-Math.cos(flex),Math.sin(flex));
+    const flex=.28+duck*1.02+death*.53+Math.max(0,sign*step)*.29;
+    aim(thigh,shin,sign*.22+step*.31,-Math.cos(flex),Math.sin(flex));
     aim(shin,foot,sign*.11,-Math.cos(flex),-Math.sin(flex));
     bend(foot,-.07,0);
    }
   }
-  bend(spine,lean,side*(.04+death*.65+flinch*.2));
+  bend(spine,lean,step*.16+draw*.22-sweep*.25+side*(.04+death*.65+flinch*.2));
   bend(neck,-lean*.82-flinch*.2,0);
   for(const {sign,shoulder,elbow,hand} of limbs){
    const left=sign>0;
-   aim(shoulder,elbow,sign*(.32+death),-.82,left?.92:.5);
+   if(left && (draw||sweep)){
+    const weight=draw+sweep;
+    aim(shoulder,elbow,.32+draw*.61,-.82+draw*1.2+sweep*1.45,.92-draw*1.6);
+    aim(elbow,hand,-1.15+weight*1.08,.69+draw*.35-sweep*.56,1-draw*1.3);
+    continue;
+   }
+   aim(shoulder,elbow,sign*(.32+death+brace*.18),-.82+brace*.32,left?.92:.5);
    aim(elbow,hand,-sign*(left?1.15:.59),.69-kick*.08-duck*.7-death*1.8,1);
   }
+  limbs[0].hand.getWorldPosition(pose.hand);
   // Weapon follows the right wrist, including recoil, cover and hit reactions.
   body.worldToLocal(limbs[1].hand.getWorldPosition(grip));
   gun.position.copy(grip).add(v.set(.025,.075,.085-kick*.045));
-  gun.rotation.set(.52*duck+.36*stride-kick*.18+.97*death,-.12,0);
+  gun.rotation.set(.55*(draw+sweep)+.52*duck+.36*stride-kick*.18+.97*death,-.12,0);
   const size=kick>.36?.117*kick:windup*.085;
   flame.visible=size>.005&&fall===0;
   flame.scale.set(size,size,size*1.65);

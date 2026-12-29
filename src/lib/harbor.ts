@@ -39,10 +39,19 @@ export function harbor(canvas:HTMLCanvasElement){
  block(0x258eaf,0,-1.4,-25,180,.2,170);
  block(0x777e82,6,-.6,-5,42,1.18,36);
  block(0x777e82,16,-.6,-34,22,1.18,22);
+ // East quay and the loading gantry at the end of the dogleg.
+ block(0x777e82,34,-.6,-23,14,1.18,32);
+ for(const x of [25.8,38.2]){
+  block(dark,x,3,-34,1,6,1);
+  for(let i=0;i<5;i++)block(yellow,x,.4+i*.55,-34,1.04,.24,1.04);
+  block(yellow,x,0,-28,.15,.02,16);
+ }
+ block(yellow,32,6,-34,14,1.25,1.2);
+ for(let i=0;i<18;i++)block(dark,26+i*.7,6,-33.38,.27,1.22,.04).rotation.z=-.42;
  block(0x777e82,-7,-.6,-30,16,1.18,14);
  block(0x777e82,4,-.6,-36,6,1.18,5);
  part(scene,0x777e82,-7,-.6,-44,24,1.18,24,new T.CylinderGeometry(.5,.5,1,48));
- for(let i=0;i<3;i++){
+ for(let i=0;i<stops.length;i++){
   for(const x of [-2.6,2.6]){
    const p=relativeToStop(i,x,-6);
    block(yellow,p.x,0,p.z,.09,.01,12).rotation.y=stops[i].yaw;
@@ -72,7 +81,7 @@ export function harbor(canvas:HTMLCanvasElement){
  for(let z=-42;z<13;z+=4){
   block(0x52585f,z<-23?16:6,-.003,z,z<-23?22:41,.01,.035);
  }
- for(let i=0;i<3;i++){
+ for(let i=0;i<stops.length;i++){
   const angle=stops[i].yaw;
   for(const side of [-1,1]){
    const drain=relativeToStop(i,side*3.1,-7);
@@ -104,7 +113,7 @@ export function harbor(canvas:HTMLCanvasElement){
   part(fallback,yellow,x,6,z,1,12,1);
   part(fallback,yellow,x,12,z,18,.7,1).rotation.y=yaw;
  }
- part(fallback,0x285282,15,4,-33,17,8,20);
+ part(fallback,0x285282,14,4,-39,17,8,20);
  // Batch the static port by material.
  world.updateMatrixWorld();
  const batches=new Map<T.Material,T.BufferGeometry[]>();
@@ -144,6 +153,15 @@ export function harbor(canvas:HTMLCanvasElement){
 
   return {model,pose:motion(),dead:false,down:false};
  });
+ const grenade=new T.Group();scene.add(grenade);
+ part(grenade,0x283a28,0,0,0,.21,.28,.21,ball);
+ part(grenade,dark,0,.14,0,.1,.08,.1);
+ part(grenade,0xb6babd,.06,.18,0,.2,.03,.05);
+ const band=part(grenade,yellow,0,.015,0,.17,.08,.17);
+ const signal=new T.MeshLambertMaterial({color:0xff6100,emissive:0xb13300});
+ band.material=signal;
+ const blast=new T.Mesh(ball,new T.MeshBasicMaterial({color:0xffbd4c,transparent:true,depthWrite:false,blending:T.AdditiveBlending}));
+ scene.add(blast);blast.visible=grenade.visible=false;
  const fx=fireEffects(scene),rounds=enemyRounds(scene);
  let disposed=false;
  let port:Awaited<ReturnType<typeof loadPort>>|undefined;
@@ -161,8 +179,8 @@ export function harbor(canvas:HTMLCanvasElement){
   renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
  }
  resize();window.addEventListener('resize',resize);
- return {get rigged(){return !!port},rounds,fx,renderer,scene,camera,targets,squad,update(dt:number){port?.update(camera,dt);fx.step(dt)},dispose(){
-  disposed=true;rounds.dispose();fx.dispose();port?.dispose();
+ return {get rigged(){return !!port},grenade,blast,signal,rounds,fx,renderer,scene,camera,targets,squad,update(dt:number){port?.update(camera,dt);fx.step(dt)},dispose(){
+  disposed=true;signal.dispose();blast.material.dispose();rounds.dispose();fx.dispose();port?.dispose();
   window.removeEventListener('resize',resize);
   scene.traverse(m=>{if(m instanceof T.Mesh)m.geometry.dispose()});
   materials.forEach(m=>m.dispose());if(renderer instanceof T.WebGLRenderer)renderer.dispose();else renderer.domElement.remove();

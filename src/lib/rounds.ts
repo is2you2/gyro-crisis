@@ -2,8 +2,8 @@ import * as T from 'three';
 
 // A fixed flight time gives the same dodge window at every firing position.
 // The path is locked at launch, including when the player ducks or turns.
-export const dangerFlight = .9;
-const normalFlight = .62;
+export const dangerFlight = .5;
+const normalFlight = .52 / 1.5;
 
 function halo(color: string) {
  const canvas = document.createElement('canvas');
