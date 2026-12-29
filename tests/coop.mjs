@@ -146,12 +146,12 @@ try {
 	await guest.locator('header').getByText(/P2/).waitFor();
 	await guest.locator('strong').getByText('43').waitFor();
 	await guest.locator('canvas').click({ position: { x: 322, y: 183 } });
-	await guest.getByText('11 / 12').waitFor();
+	await guest.getByText('5 / 6').waitFor();
 	await guest.getByText('000100').waitFor();
 	await host.getByText('000000').waitFor();
 	await guest.locator('canvas').hover();
 	await p.mouse.down({ button: 'right' });
-	await guest.getByText('12 / 12').waitFor();
+	await guest.getByText('6 / 6').waitFor();
 	await p.mouse.up({ button: 'right' });
 	await p.keyboard.press('Enter');
 	await p.waitForFunction(() => window.opened.includes('guest'));
@@ -165,7 +165,7 @@ try {
 		.waitFor();
 	await phone.locator('.aim').waitFor();
 	await phone.locator('canvas').click({ position: { x: 330, y: 190 } });
-	await phone.getByText('11 / 12').waitFor();
+	await phone.getByText('5 / 6').waitFor();
 	await drop('pad1');
 	await host.getByText('휴대폰 연결', { exact: true }).waitFor();
 	await host.locator('canvas').hover();

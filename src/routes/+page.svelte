@@ -6,6 +6,8 @@
 		chooseContinue,
 		awaitingContinue,
 		startingCoins,
+		magazineSize,
+		reloadSeconds,
 		fire,
 		enemyRole,
 		throwBack,
@@ -42,12 +44,11 @@
 	let phase = $state('ready'),
 		stage = $state(0),
 		life = $state(3),
-		ammo = $state(12),
+		ammo = $state(magazineSize),
 		score = $state(0);
 	let timer = $state(45),
 		covered = $state(false),
 		inverse = $state(true),
-		previewFork = $state(false),
 		routeText = $state(''),
 		routeName = $state(''),
 		gain = $state(1);
@@ -320,7 +321,7 @@
 		}
 		const s = party.state;
 		s.players[0].inverse = inverse;
-		startMatch(s, previewFork);
+		startMatch(s);
 		party.sync(0, true);
 		panel = false;
 	}
@@ -564,7 +565,7 @@
 				sound?.impact();
 				setTimeout(() => (hit = false), 250);
 			}
-			if (!changed && player.ammo === 12 && ammo < 12) sound?.load();
+			if (!changed && player.ammo === magazineSize && ammo < magazineSize) sound?.load();
 			if (!changed && player.score > score) {
 				confirmed = true;
 				confirmTime = 0.14;
@@ -942,10 +943,13 @@
 			{/if}
 			<footer>
 				<b>
-					{ammo} / 12
+					{ammo} / {magazineSize}
 					<span class="rounds">
-						{#each Array(12) as _, i}<i
-								class={i < ammo || (covered && i < (reload / 0.52) * 12) ? 'full' : ''}
+						{#each Array(magazineSize) as _, i}<i
+								class={i < ammo ||
+								(covered && i + 1 <= ammo + (reload / reloadSeconds) * (magazineSize - ammo))
+									? 'full'
+									: ''}
 							></i>{/each}
 					</span>
 				</b>
@@ -1012,9 +1016,6 @@
 				우클릭 / Space {inverse ? '노출' : '엄폐'} · 좌클릭 사격
 			</p>
 			<label><input type="checkbox" bind:checked={inverse} /> 기본 엄폐 · 누르는 동안 노출</label>
-			{#if !guest}<label>
-					<input type="checkbox" bind:checked={previewFork} /> 분기 직전부터 시작
-				</label>{/if}
 			{#if guest}
 				<label>
 					감도 <input type="range" min=".1" max="2.5" step=".1" bind:value={gain} />

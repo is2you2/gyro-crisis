@@ -23,6 +23,8 @@ export const windup = 1.15,
 type Grenade = { from: number; to: number; release: number; returned: number | null };
 export const offsets = [0, -1.65, 1.65, 3.15];
 export const callsigns = ['P1', 'P2', 'P3', 'P4'];
+export const magazineSize = 6;
+export const reloadSeconds = 0.3;
 export const startingCoins = 2;
 const maxLife = 3;
 export function player() {
@@ -33,7 +35,7 @@ export function player() {
 		life: maxLife,
 		coins: startingCoins,
 		declined: false,
-		ammo: 12,
+		ammo: magazineSize,
 		score: 0,
 		cover: true,
 		inverse: true,
@@ -90,7 +92,7 @@ function assignTeams(s: Match) {
 	const order = [0, 1, 2, 3].sort((a, b) => Number(alive(s, b)) - Number(alive(s, a)));
 	order.forEach((slot, index) => (s.teams[slot] = index % 2));
 }
-export function startMatch(s: Match, previewFork = false) {
+export function startMatch(s: Match) {
 	const players = s.players.map((p) => ({
 		...player(),
 		active: p.active,
@@ -100,12 +102,6 @@ export function startMatch(s: Match, previewFork = false) {
 	}));
 	Object.assign(s, initial(), { players, round: s.round + 1 });
 	enter(s);
-	if (previewFork) {
-		s.stage = forkStart - 1;
-		s.phase = 'move';
-		s.dead.fill(true);
-		assignTeams(s);
-	}
 }
 function enter(s: Match) {
 	s.waves = 1 + Math.floor(s.players.filter((p) => p.active && p.life).length / 2);
@@ -113,7 +109,7 @@ function enter(s: Match) {
 	s.timer = 45;
 	s.move = 0;
 	for (const p of s.players) {
-		p.ammo = 12;
+		p.ammo = magazineSize;
 		p.reload = 0;
 		p.posture = Number(p.inverse);
 		p.cover = p.inverse;
@@ -242,7 +238,7 @@ export function chooseContinue(s: Match, i: number, accept: boolean) {
 	p.coins--;
 	p.declined = false;
 	p.life = maxLife;
-	p.ammo = 12;
+	p.ammo = magazineSize;
 	p.reload = 0;
 	p.cover = p.inverse;
 	p.posture = Number(p.cover);
@@ -274,7 +270,10 @@ export function tick(s: Match, dt: number) {
 	for (const p of s.players) {
 		if (!p.active || !p.life) continue;
 		p.posture = Math.min(1, Math.max(0, p.posture + dt * (p.cover ? 4.75 : -4.2)));
-		if (p.cover && p.ammo < 12 && (p.reload += dt) >= 0.52) p.ammo = 12;
+		if (p.cover && p.ammo < magazineSize && (p.reload += dt) >= reloadSeconds) {
+			p.ammo = magazineSize;
+			p.reload = 0;
+		}
 		if (s.timer <= 0) p.life--;
 	}
 	if (s.timer <= 0) s.timer = 30;
