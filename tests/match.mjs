@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
 	initial,
+	chooseContinue,
+	awaitingContinue,
+	startingCoins,
 	startMatch,
 	fire,
 	tick,
@@ -86,6 +89,7 @@ test('cover after launch works and game over requires all humans down', () => {
 	s.players[0].life = 0;
 	tick(s, 0.01);
 	assert.equal(s.phase, 'play');
+	assert.equal(chooseContinue(s, 0, false), true);
 	s.players[1].active = false;
 	tick(s, 0.01);
 	assert.equal(s.phase, 'over');
@@ -173,4 +177,49 @@ test('all five sectors have playable lanes and transition to mission clear', () 
 	}
 	assert.equal(s.phase, 'clear');
 	assert.equal(s.players[0].score, 2500);
+});
+test('solo death pauses the encounter, spends exactly one coin per revival and preserves progress', () => {
+	const s = play(1),
+		p = s.players[0];
+	p.score = 200;
+	s.dead[0] = s.dead[1] = true;
+	for (let coins = startingCoins; coins > 0; coins--) {
+		p.life = 1;
+		p.ammo = 0;
+		s.timer = 0.01;
+		tick(s, 0.05);
+		assert.equal(awaitingContinue(s), true);
+		const frozen = structuredClone(s);
+		advance(s, 200);
+		assert.deepEqual(s, frozen);
+		assert.equal(chooseContinue(s, 0, true), true);
+		assert.equal(chooseContinue(s, 0, true), false);
+		assert.equal(p.coins, coins - 1);
+		assert.equal(p.life, 3);
+		assert.equal(p.ammo, 12);
+		assert.equal(p.score, 200);
+		assert.equal(s.dead[1], true);
+	}
+	p.life = 1;
+	s.timer = 0.01;
+	tick(s, 0.05);
+	assert.equal(s.phase, 'over');
+	assert.equal(chooseContinue(s, 0, true), false);
+	startMatch(s);
+	assert.equal(s.players[0].coins, startingCoins);
+});
+test('declining alone ends the game, while teammates can keep fighting and spectators can rejoin', () => {
+	const s = play(2);
+	s.players[0].life = 0;
+	assert.equal(chooseContinue(s, 0, false), true);
+	tick(s, 0.1);
+	assert.equal(s.elapsed, 0.1);
+	assert.equal(chooseContinue(s, 0, true), true);
+	s.players[0].life = s.players[1].life = 0;
+	assert.equal(chooseContinue(s, 1, false), true);
+	tick(s, 0.1);
+	assert.equal(awaitingContinue(s), true);
+	assert.equal(chooseContinue(s, 0, false), true);
+	tick(s, 0.1);
+	assert.equal(s.phase, 'over');
 });

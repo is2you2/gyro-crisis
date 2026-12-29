@@ -3,6 +3,9 @@
 	import type { ConnectionState } from '#lib/session.js';
 	import {
 		initial,
+		chooseContinue,
+		awaitingContinue,
+		startingCoins,
 		fire,
 		enemyRole,
 		throwBack,
@@ -166,9 +169,18 @@
 		resetInput();
 		if (slot >= 0) requestTicket();
 	}
+	let inMission = $derived(phase === 'play' || phase === 'move');
+	let paused = $state(false);
+	let canContinue = $derived(
+		inMission && slot >= 0 && !life && roster[slot]?.coins > 0 && role !== 'pc',
+	);
+	let promptContinue = $derived(canContinue && !roster[slot].declined);
+	function decide(accept: boolean) {
+		if (guest) party.input({ type: 'continue', accept, coins: roster[slot].coins });
+		else if (chooseContinue(party.state, slot, accept)) party.sync(0, true);
+	}
 	let preview = $derived(guest && slot < 0 && !watch);
 	let spectator = $derived(role === 'pc' || slot < 0 || !life);
-	let inMission = $derived(phase === 'play' || phase === 'move');
 	let view = $derived(
 		slot >= 0 && life
 			? slot
@@ -203,8 +215,11 @@
 			center();
 			held.clear();
 		}
-		if (index < 0 && s.players[selection].active) {
-			const free = s.players.findIndex((p, i) => i > 0 && !p.active && p.life);
+		if (
+			index < 0 &&
+			(s.players[selection].active || (!s.players[selection].life && !s.players[selection].coins))
+		) {
+			const free = s.players.findIndex((p, i) => i > 0 && !p.active && (p.life || p.coins));
 			if (free > 0) selection = free;
 		}
 	}
@@ -332,7 +347,7 @@
 	}
 	// A second mouse button does not dispatch another pointerdown while the first is held.
 	function chord(e: MouseEvent) {
-		if (e.button === 0 && (e.buttons & 2)) shoot();
+		if (e.button === 0 && e.buttons & 2) shoot();
 	}
 	function pointer(e: PointerEvent) {
 		if (phase !== 'play' || spectator || focus || panel || pairing) return;
@@ -504,10 +519,13 @@
 		}
 		if (role === 'phone' && s.players[slot]) inverse = s.players[slot].inverse;
 		phase = s.phase;
+		paused = awaitingContinue(s);
 		stage = s.stage;
 		wave = s.waves > 1 ? 'WAVE ' + (s.wave + 1) + ' / ' + s.waves : '';
 		const lag =
-			guest && received ? Math.min(0.1, Math.max(0, (performance.now() - lastSnapshot) / 1000)) : 0;
+			guest && received && !paused
+				? Math.min(0.1, Math.max(0, (performance.now() - lastSnapshot) / 1000))
+				: 0;
 		elapsed = s.elapsed + (phase === 'play' ? lag : 0);
 		move = s.move + (phase === 'move' ? lag : 0);
 		timer = s.timer;
@@ -529,6 +547,11 @@
 				confirmTime = 0.14;
 				sound?.hit();
 			}
+			if (!life && player.life) {
+				held.clear();
+				covered = player.cover;
+				center();
+			}
 			life = player.life;
 			ammo = player.ammo;
 			score = player.score;
@@ -543,6 +566,8 @@
 				return (
 					p.name !== prev.name ||
 					p.life !== prev.life ||
+					p.coins !== prev.coins ||
+					p.declined !== prev.declined ||
 					p.active !== prev.active ||
 					p.score !== prev.score ||
 					p.cover !== prev.cover
@@ -824,7 +849,11 @@
 {#if inMission && !preview}
 	<div class={['hud', { hit, flash }]}>
 		<header>
-			<b>{spectator ? '관전 · ' : ''}P{view + 1}　{'♥ '.repeat(roster[view].life)}</b><strong>
+			<b>
+				{spectator ? '관전 · ' : ''}P{view + 1}　{'♥ '.repeat(roster[view].life)}<span class="credit">
+					◉ {roster[view].coins}
+				</span>
+			</b><strong>
 				{Math.ceil(timer)}
 			</strong><b>{String(roster[view].score).padStart(6, '0')}</b>
 		</header>
@@ -874,10 +903,26 @@
 			</footer>
 		{/if}
 	</div>
+	{#if promptContinue}
+		<section class="continue" aria-label="계속 플레이">
+			<div>
+				<small>P{slot + 1}　/　COIN × {roster[slot].coins}</small>
+				<h2>CONTINUE?</h2>
+				<p>코인 1개로 현재 작전을 계속하시겠습니까?<br />라이프 3개 · 탄약 충전 · 점수 유지</p>
+				<button onclick={() => decide(true)}>예 · 계속하기</button>
+				<button class="dark" onclick={() => decide(false)}>아니오</button>
+			</div>
+		</section>
+	{:else if canContinue}
+		<button class="return" onclick={() => decide(true)}>다시 참가 · 코인 1개</button>
+	{/if}
+	{#if paused && !promptContinue}<div class="transition">
+			{role === 'pc' && !life ? '휴대폰에서 계속 여부를 선택하세요' : '계속 플레이 선택 대기 중'}
+		</div>{/if}
 	{#if slot < 0}<button class="return" onclick={() => (watch = false)}>난입하기</button>{/if}
 {:else}
 	<main class={{ compact: guest }}>
-		<small>01　/　BREAKWATER　 ·　 항만 침투</small>
+		<small>01　/　BREAKWATER　 ·　 항만 침투　/　COIN × {startingCoins}</small>
 		{#if !guest || !inMission}
 			<h1>
 				{phase === 'over' ? 'GAME OVER' : phase === 'clear' ? 'ALL CLEAR' : 'GYRO'}<br /><em>
@@ -892,14 +937,16 @@
 				{#each roster as member, i}
 					<button
 						class={['slot', { selected: preview ? i === selection : slot === i }]}
-						disabled={!preview || member.active || !member.life}
+						disabled={!preview || member.active || (!member.life && !member.coins)}
 						onclick={() => (selection = i)}
 					>
 						P{i + 1} · {member.active
 							? member.name || (i === 0 ? '호스트' : '참가 중')
 							: member.life
 								? 'AI'
-								: '탈락'}
+								: member.coins && inMission
+									? '코인 1개로 난입'
+									: '탈락'}
 						{#if phase !== 'ready'}<span>{member.score} 점</span>{/if}
 					</button>
 				{/each}
@@ -919,7 +966,10 @@
 			<div class="actions">
 				<button
 					disabled={guest &&
-						(status !== 'connected' || !received || roster[selection].active || !roster[selection].life)}
+						(status !== 'connected' ||
+							!received ||
+							roster[selection].active ||
+							(!roster[selection].life && !roster[selection].coins))}
 					onclick={() => start()}
 				>
 					{guest
@@ -1087,6 +1137,39 @@
 	}
 	button:hover {
 		background: white;
+	}
+	.credit {
+		color: #ffcc45;
+		font-size: 14px;
+		margin-left: 6px;
+	}
+	.continue {
+		position: fixed;
+		inset: 0;
+		background: #041225ad;
+		display: grid;
+		place-items: center;
+		text-align: center;
+	}
+	.continue div {
+		padding: clamp(12px, 4vh, 30px) 24px;
+		background: #08182bee;
+		border-top: 4px solid #ffc339;
+	}
+	.continue h2 {
+		position: static;
+		transform: none;
+		margin: 6px 0;
+		color: white;
+		background: none;
+		padding: 0;
+		font: italic 1000 clamp(32px, 10vh, 66px)/1 Arial;
+	}
+	.continue p {
+		margin: 8px 0 16px;
+	}
+	.continue button {
+		margin: 0 3px;
 	}
 	.hud {
 		pointer-events: none;

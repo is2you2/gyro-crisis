@@ -20,12 +20,16 @@ export const windup = 1.15,
 type Grenade = { from: number; to: number; release: number; returned: number | null };
 export const offsets = [0, -1.65, 1.65, 3.15];
 export const callsigns = ['P1', 'P2', 'P3', 'P4'];
+export const startingCoins = 2;
+const maxLife = 3;
 export function player() {
 	return {
 		active: false,
 		used: false,
 		name: '',
-		life: 3,
+		life: maxLife,
+		coins: startingCoins,
+		declined: false,
 		ammo: 12,
 		score: 0,
 		cover: false,
@@ -200,7 +204,31 @@ function updateGrenade(s: Match) {
 	}
 	s.grenade = null;
 }
+export function awaitingContinue(s: Match) {
+	return (
+		s.phase === 'play' &&
+		!s.players.some((p) => p.active && p.life) &&
+		s.players.some((p) => p.active && p.coins && !p.declined)
+	);
+}
+export function chooseContinue(s: Match, i: number, accept: boolean) {
+	const p = s.players[i];
+	if ((s.phase !== 'play' && s.phase !== 'move') || !p?.active || p.life || !p.coins) return false;
+	if (!accept) {
+		p.declined = true;
+		return true;
+	}
+	p.coins--;
+	p.declined = false;
+	p.life = maxLife;
+	p.ammo = 12;
+	p.reload = 0;
+	p.cover = p.inverse;
+	p.posture = Number(p.cover);
+	return true;
+}
 export function tick(s: Match, dt: number) {
+	if (awaitingContinue(s)) return;
 	if (s.phase === 'move') {
 		s.move += dt;
 		if (s.move > (s.stage === stops.length - 1 ? 1.65 : 3.25)) {
@@ -229,6 +257,7 @@ export function tick(s: Match, dt: number) {
 	}
 	updateGrenade(s);
 	if (!s.players.some((p) => p.active && p.life)) {
+		if (awaitingContinue(s)) return;
 		s.phase = 'over';
 		s.grenade = null;
 		s.bullet = null;

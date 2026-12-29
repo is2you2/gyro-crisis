@@ -1,4 +1,4 @@
-import { initial, alive, fire, throwBack, setCover, type Match } from './match.js';
+import { initial, chooseContinue, alive, fire, throwBack, setCover, type Match } from './match.js';
 import { Session, type ConnectionState } from './session.js';
 import type { EventMessage } from '../../works/remote-play-sdk.js';
 
@@ -161,7 +161,7 @@ export class Party {
 				index < 1 ||
 				index > 3 ||
 				s.players[index].active ||
-				!s.players[index].life
+				(!s.players[index].life && !s.players[index].coins)
 			) {
 				this.session.send({ type: 'notice', text: '해당 슬롯에 참가할 수 없습니다.' }, id);
 				return;
@@ -169,6 +169,7 @@ export class Party {
 			this.slots.set(id, index);
 			const p = s.players[index];
 			p.active = p.used = true;
+			if (!p.life) chooseContinue(s, index, true);
 			p.name = this.names.get(id) ?? '';
 			p.cover = p.inverse = m.inverse === true;
 			p.posture = Number(p.cover);
@@ -190,14 +191,12 @@ export class Party {
 			void this.session.api?.chat.publish(record).catch(() => {});
 			return;
 		}
-		if (
-			i < 0 ||
-			(this.phones.has(i) && this.phones.get(i) !== id) ||
-			!alive(s, i) ||
-			m.round !== s.round ||
-			m.stage !== s.stage
-		)
+		if (i < 0 || (this.phones.has(i) && this.phones.get(i) !== id) || m.round !== s.round) return;
+		if (m.type === 'continue' && typeof m.accept === 'boolean' && m.coins === s.players[i].coins) {
+			if (chooseContinue(s, i, m.accept)) this.sync(0, true);
 			return;
+		}
+		if (!alive(s, i) || m.stage !== s.stage) return;
 		if (m.type === 'cover' && typeof m.value === 'boolean') setCover(s, i, m.value);
 		if (m.type === 'return' && m.wave === s.wave) throwBack(s, i);
 		if (m.type === 'fire' && m.wave === s.wave) {
