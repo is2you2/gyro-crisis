@@ -1,6 +1,7 @@
 import {
 	connectEmberModule,
 	type Ember,
+	type Capabilities,
 	type EventMessage,
 	type Room,
 } from '../../works/remote-play-sdk.js';
@@ -38,11 +39,12 @@ type Hooks = {
 	close: (id: string) => void;
 	packet: (id: string, message: unknown) => void;
 	focus: (open: boolean) => void;
-	orientation: (event: EventMessage) => void;
+	sensorEvent: (event: EventMessage) => void;
 };
 export class Session {
 	readonly guest = new URL(location.href).searchParams.get('grsGuest') === '1';
 	api?: Ember;
+	capabilities?: Capabilities;
 	private room?: Room;
 	private links = new Map<string, Link>();
 	private pending: EventMessage[] = [];
@@ -72,6 +74,13 @@ export class Session {
 				}
 				this.api = api;
 				api.onEvent((e) => this.event(e));
+				// Probe independently: older parents may reject or time out without affecting room setup.
+				void api
+					.capabilities()
+					.then((value) => {
+						this.capabilities = value;
+					})
+					.catch(() => {});
 			}
 			const api = this.api;
 			await api.request('describe', { descriptor });
@@ -111,8 +120,8 @@ export class Session {
 	}
 	private event(e: EventMessage) {
 		if (this.disposed || this.closing) return;
-		if (e.type === 'sensor-orientation') {
-			this.hooks.orientation(e);
+		if (e.type === 'sensor-orientation' || e.type === 'sensor-motion' || e.type === 'sensor-status') {
+			this.hooks.sensorEvent(e);
 			return;
 		}
 		if (e.type === 'chat-focus' || e.type === 'input-settings') {

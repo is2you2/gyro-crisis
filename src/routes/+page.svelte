@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { EventMessage, SensorOptions } from '../../works/remote-play-sdk.js';
 	import { Party, type Role } from '#lib/party.js';
 	import type { ConnectionState } from '#lib/session.js';
 	import {
@@ -127,36 +128,106 @@
 		o.stop(t + 0.18);
 	}
 	function localSensor(e: DeviceOrientationEvent) {
-		sensor(e);
+		if (!document.hidden) sensor(e);
 	}
-	async function start(code?: string) {
-		const proceed = () => {
-			if (code) party.input({ type: 'pair', pin: code });
-			else startRound();
-		};
+	let stream: SensorOptions | undefined;
+	let lastMotion: number | undefined;
+	let tiltStarted = false;
+	let sensorAttempt = 0;
+	function resetTilt() {
+		gyro = sample = calibrated = false;
+		lastMotion = undefined;
+	}
+	function parentSensor(e: EventMessage) {
+		if (!stream || document.hidden) return;
+		if (e.type === 'sensor-status') {
+			if (['denied', 'unsupported', 'stopped'].includes(e.status)) {
+				stream = undefined;
+				resetTilt();
+			}
+			return;
+		}
+		if (e.type === 'sensor-orientation' && stream.orientation) sensor(e, e.screenAngle);
+		if (e.type !== 'sensor-motion' || !stream.motion) return;
+		const rate = e.rotationRate;
+		if (
+			!rate ||
+			[rate.alpha, rate.beta, rate.gamma].every((v) => v == null) ||
+			!Number.isFinite(e.timestamp)
+		)
+			return;
+		const dt = (e.timestamp - (lastMotion ?? e.timestamp)) / 1000;
+		lastMotion = e.timestamp;
+		if (dt <= 0 || dt > 0.2) {
+			pose.identity();
+			calibrated = false;
+		} else {
+			// Device rotation rates are in degrees/s around local X (beta), Y (gamma), Z (alpha).
+			const delta = new Vector3(rate.beta ?? 0, rate.gamma ?? 0, rate.alpha ?? 0).applyAxisAngle(
+				new Vector3(0, 0, 1),
+				e.screenAngle * rad,
+			);
+			const angle = delta.length() * rad * dt;
+			if (angle) pose.multiply(new Quaternion().setFromAxisAngle(delta.normalize(), angle)).normalize();
+		}
+		sample = true;
+		if (!calibrated) center();
+		gyro = true;
+	}
+	async function startTilt() {
+		const attempt = ++sensorAttempt;
+		tiltStarted = true;
+		resetTilt();
+		window.removeEventListener('deviceorientation', localSensor);
+		const { api, capabilities } = party.session;
+		const sensors = capabilities?.sensors;
+		if (api && (sensors?.orientation !== false || sensors.motion)) {
+			stream = sensors?.orientation === false ? { motion: true } : { orientation: true };
+			try {
+				const { status } = await api.sensors.start(stream);
+				if (attempt !== sensorAttempt) return;
+				if (status === 'prompt' || status === 'granted') return;
+				stream = undefined;
+				if (status === 'denied') return;
+			} catch {
+				if (attempt !== sensorAttempt) return;
+				stream = undefined;
+			}
+		}
+		try {
+			const local = window.DeviceOrientationEvent as typeof DeviceOrientationEvent & {
+				requestPermission?: () => Promise<string>;
+			};
+			if (
+				local &&
+				(!local.requestPermission || (await local.requestPermission()) === 'granted') &&
+				attempt === sensorAttempt
+			)
+				window.addEventListener('deviceorientation', localSensor);
+		} catch {
+			resetTilt();
+		}
+	}
+	function stopTilt() {
+		++sensorAttempt;
+		tiltStarted = false;
+		if (stream) void party.session.api?.sensors.stop().catch(() => {});
+		stream = undefined;
+		window.removeEventListener('deviceorientation', localSensor);
+		resetTilt();
+	}
+	function recenter() {
+		center();
+		if (touch && !gyro && !stream) void startTilt();
+	}
+	function start(code?: string) {
 		touch = matchMedia('(pointer:coarse)').matches;
 		audio ??= new AudioContext();
 		void audio.resume();
 		sound ??= effects(audio);
-		if (touch) {
-			try {
-				if (party.session.api) {
-					const { status } = await party.session.api.sensors.start();
-					if (status === 'prompt' || status === 'granted') {
-						proceed();
-						return;
-					}
-				}
-				const api = window.DeviceOrientationEvent as typeof DeviceOrientationEvent & {
-					requestPermission?: () => Promise<string>;
-				};
-				if (!api?.requestPermission || (await api.requestPermission()) === 'granted')
-					window.addEventListener('deviceorientation', localSensor);
-			} catch {
-				gyro = false;
-			}
-		}
-		proceed();
+		if (touch) void startTilt();
+		if (code) party.input({ type: 'pair', pin: code });
+		else startRound();
 	}
 	let party: Party;
 	let status = $state<ConnectionState>('offline'),
@@ -269,6 +340,7 @@
 			},
 			role: (next) => {
 				if (role === next) return;
+				if (role === 'phone' && slot < 0) stopTilt();
 				role = next;
 				closePair();
 				held.clear();
@@ -303,7 +375,7 @@
 				invitation = url;
 				qr = src;
 			},
-			orientation: (e) => sensor(e, e.screenAngle),
+			sensorEvent: parentSensor,
 			receive,
 			notice: (text) => (notice = text),
 		});
@@ -516,8 +588,8 @@
 		if (role === 'pc' || (!touch && role !== 'phone') || document.hidden) return;
 		const api = party.session.api;
 		if (api) {
-			void api.vibrate(80).catch(() => {});
-		} else if (window.parent === window) {
+			if (party.session.capabilities?.vibration !== false) void api.vibrate(80).catch(() => {});
+		} else {
 			navigator.vibrate?.(80);
 		}
 	}
@@ -896,18 +968,22 @@
 			stance();
 		};
 		const resume = () => {
-			if (document.hidden) reset();
-			else if (touch && party.session.api && inMission)
-				void party.session.api.sensors.start().catch(() => (gyro = false));
+			if (document.hidden) {
+				reset();
+				++sensorAttempt;
+				stream = undefined;
+				resetTilt();
+			} else if (tiltStarted && touch && role !== 'pc' && (inMission || phase === 'ready'))
+				void startTilt();
 		};
 		document.addEventListener('visibilitychange', resume);
 		window.addEventListener('blur', reset);
 		return () => {
 			document.removeEventListener('visibilitychange', resume);
 			clearTimeout(expiry);
+			stopTilt();
 			party.session.dispose();
 			window.removeEventListener('blur', reset);
-			window.removeEventListener('deviceorientation', localSensor);
 			cancelAnimationFrame(id);
 			game.dispose();
 			audio?.close();
@@ -990,7 +1066,7 @@
 					감도 <input type="range" min=".1" max="2.5" step=".1" bind:value={gain} />
 					{gain.toFixed(1)}
 				</label>
-				<button onclick={center}>◎ 재정렬</button>
+				<button onclick={recenter}>◎ 재정렬</button>
 			</footer>
 		{/if}
 	</div>

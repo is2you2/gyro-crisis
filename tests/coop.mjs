@@ -26,6 +26,7 @@ try {
 	await p.goto(origin + '/test-host');
 	await p.evaluate(() => {
 		const ports = new Map();
+		window.sensorRequests = [];
 		window.chat = [];
 		window.vibrations = [];
 		window.opened = [];
@@ -38,6 +39,15 @@ try {
 			ports.set(peerId, port1);
 			port1.onmessage = ({ data: { id, method, params } }) => {
 				let value = true;
+				if (method === 'capabilities') {
+					if (peerId === 'guest')
+						return port1.postMessage({ type: 'response', id, error: 'Unknown operation' });
+					value = { sensors: { orientation: peerId !== 'pad2', motion: true }, vibration: true };
+				}
+				if (method === 'sensors:start') {
+					window.sensorRequests.push([peerId, params]);
+					value = { status: 'granted' };
+				}
 				if (method === 'send') console.log('signal', peerId, params.data.type);
 				if (method === 'open-local' || method === 'join') {
 					value = {
@@ -121,6 +131,10 @@ try {
 		await p.evaluate((id) => window.addGame(id), id);
 		const phone = frame(id);
 		await phone.getByText('코드 입력', { exact: true }).click();
+		await p.frame({ name: id }).evaluate(() => {
+			const match = window.matchMedia.bind(window);
+			window.matchMedia = (q) => (q === '(pointer:coarse)' ? { matches: true } : match(q));
+		});
 		await phone.getByLabel('연결 코드').fill(code);
 		await phone.getByText('연결하기').click();
 		await phone.getByText('연결 해제').waitFor();
@@ -140,6 +154,26 @@ try {
 	const phone = await pair('pad1', first);
 	await host.getByText('PC 조작 복귀').waitFor();
 	await host.getByText('초대 · 2/4').waitFor();
+	assert.deepEqual(await p.evaluate(() => window.sensorRequests), [
+		['pad2', { motion: true }],
+		['pad1', { orientation: true }],
+	]);
+	await p.evaluate(() => {
+		window.eventTo('pad1', {
+			type: 'sensor-orientation',
+			alpha: 0,
+			beta: 90,
+			gamma: 0,
+			screenAngle: 90,
+		});
+		for (const timestamp of [0, 33])
+			window.eventTo('pad2', {
+				type: 'sensor-motion',
+				rotationRate: { beta: 4, gamma: null, alpha: null },
+				timestamp,
+				screenAngle: 90,
+			});
+	});
 	await guest.getByText('PC 조작 복귀').click();
 	await frame('pad2').getByText('코드 입력', { exact: true }).waitFor();
 	await drop('pad2');

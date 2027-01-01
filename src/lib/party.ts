@@ -9,7 +9,7 @@ type UI = {
 	status: (state: ConnectionState, message?: string) => void;
 	invite: (url: string, qr: string) => void;
 	focus: (open: boolean) => void;
-	orientation: (event: EventMessage) => void;
+	sensorEvent: (event: EventMessage) => void;
 	receive: (state: Match, slot: number) => void;
 	notice: (message: string) => void;
 };
