@@ -52,7 +52,7 @@
 		inverse = $state(true),
 		routeText = $state(''),
 		routeName = $state(''),
-		gain = $state(1);
+		gain = $state(2.5);
 	let dangerX = $state(50),
 		dangerY = $state(30),
 		hit = $state(false),
