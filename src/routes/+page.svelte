@@ -216,6 +216,7 @@
 						roster.findIndex((p) => p.active && p.life),
 					),
 	);
+	let lastHits = 0;
 	let lastSnapshot = 0,
 		lastTime = 0,
 		seen = '',
@@ -234,6 +235,7 @@
 		received = true;
 		if (index !== slot) {
 			slot = index;
+			lastHits = s.players[index]?.hitsTaken ?? 0;
 			covered = s.players[index]?.cover ?? false;
 			watch = false;
 			notice = '';
@@ -510,6 +512,15 @@
 		blast.scale.setScalar(0.5 + (0.34 - blastTime) * 9);
 		blast.material.opacity = blastTime * 2;
 	}
+	function vibrateOnHit() {
+		if (role === 'pc' || (!touch && role !== 'phone') || document.hidden) return;
+		const api = party.session.api;
+		if (api) {
+			void api.vibrate(80).catch(() => {});
+		} else if (window.parent === window) {
+			navigator.vibrate?.(80);
+		}
+	}
 	function frame(now: number) {
 		const dt = Math.min(0.1, (now - last) / 1000);
 		last = now;
@@ -560,6 +571,9 @@
 		}
 		const player = s.players[slot];
 		if (player) {
+			// Replicated hit counts exclude timer penalties and repeated snapshots.
+			if (player.hitsTaken > lastHits) vibrateOnHit();
+			lastHits = player.hitsTaken;
 			if (!changed && player.life < life) {
 				hit = true;
 				shock = 1;

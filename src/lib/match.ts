@@ -42,6 +42,7 @@ export function player() {
 		reload: 0,
 		posture: 0,
 		shots: 0,
+		hitsTaken: 0,
 	};
 }
 export type Player = ReturnType<typeof player>;
@@ -218,6 +219,7 @@ function updateGrenade(s: Match) {
 		}
 		if (s.elapsed < g.release + flight + fuse) return;
 		s.players[g.to].life--;
+		s.players[g.to].hitsTaken++;
 	}
 	s.grenade = null;
 }
@@ -279,7 +281,10 @@ export function tick(s: Match, dt: number) {
 	if (s.timer <= 0) s.timer = 30;
 	if (s.bullet && s.elapsed >= s.bullet.impact) {
 		const p = s.players[s.bullet.to];
-		if (p.active && p.life && !p.cover) p.life--;
+		if (p.active && p.life && !p.cover) {
+			p.life--;
+			p.hitsTaken++;
+		}
 		s.bullet = null;
 	}
 	updateGrenade(s);

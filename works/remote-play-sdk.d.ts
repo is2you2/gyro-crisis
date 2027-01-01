@@ -11,6 +11,7 @@ export interface Ember {
 	request(method: string, params?: unknown): Promise<unknown>;
 	onEvent(fn: (event: EventMessage) => void): () => void;
 	send(to: string, data: unknown): boolean;
+	vibrate(pattern: number | number[]): Promise<boolean>;
 	qr: { svg(text: string): Promise<string> };
 	sensors: { start(): Promise<{ status: string }> };
 	chat: { open(): Promise<unknown>; publish(record: unknown): Promise<unknown> };

@@ -76,6 +76,7 @@ test('last shot remains dangerous until impact and only the target can take dama
 		s.players.map((p) => p.life),
 		[2, 3, 3, 3],
 	);
+	assert.equal(s.players[0].hitsTaken, 1);
 	assert.equal(s.wave, 1);
 	s.dead.fill(true);
 	tick(s, 0.01);
@@ -91,6 +92,7 @@ test('cover after launch works and game over requires all humans down', () => {
 	setCover(s, 0, true);
 	advance(s, 14);
 	assert.equal(s.players[0].life, 3);
+	assert.equal(s.players[0].hitsTaken, 0);
 	s.players[0].life = 0;
 	tick(s, 0.01);
 	assert.equal(s.phase, 'play');
@@ -157,6 +159,7 @@ test('killing a grenadier interrupts the windup but not an airborne grenade', ()
 	assert.equal(after.wave, 0);
 	advance(after, 10);
 	assert.equal(after.wave, 1);
+	assert.equal(after.players[0].hitsTaken, 1);
 	assert.deepEqual(
 		after.players.slice(0, 2).map((p) => p.life),
 		[2, 3],
@@ -195,6 +198,7 @@ test('solo death pauses the encounter, spends exactly one coin per revival and p
 		s.timer = 0.01;
 		tick(s, 0.05);
 		assert.equal(awaitingContinue(s), true);
+		assert.equal(p.hitsTaken, 0);
 		const frozen = structuredClone(s);
 		advance(s, 200);
 		assert.deepEqual(s, frozen);

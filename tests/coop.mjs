@@ -27,6 +27,7 @@ try {
 	await p.evaluate(() => {
 		const ports = new Map();
 		window.chat = [];
+		window.vibrations = [];
 		window.opened = [];
 		window.eventTo = (id, event) => ports.get(id)?.postMessage({ type: 'event', event });
 		window.addEventListener('message', (e) => {
@@ -54,6 +55,7 @@ try {
 				if (method === 'send')
 					window.eventTo(params.to, { type: 'rp:data', from: peerId, data: params.data });
 				if (method === 'qr:svg') value = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+				if (method === 'vibrate') window.vibrations.push([peerId, params.pattern]);
 				if (method === 'chat:open') {
 					window.opened.push(peerId);
 					window.eventTo(peerId, { type: 'chat-focus', open: true });
@@ -166,6 +168,8 @@ try {
 	await phone.locator('.aim').waitFor();
 	await phone.locator('canvas').click({ position: { x: 330, y: 190 } });
 	await phone.getByText('8 / 9').waitFor();
+	await p.waitForFunction(() => window.vibrations.length > 0);
+	assert.deepEqual(await p.evaluate(() => window.vibrations), [['pad1', 80]]);
 	await drop('pad1');
 	await host.getByText('휴대폰 연결', { exact: true }).waitFor();
 	await host.locator('canvas').hover();

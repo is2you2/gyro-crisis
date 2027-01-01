@@ -9,6 +9,7 @@ Ask what the user wants participants to see and control if it is unclear. Explai
 - For an ordinary embedded website, provide an embeddable URL. No SDK is required.
 - Ember-managed input is optional. The game selects its input provider independently of Ember networking. Keep the game's own keyboard, gamepad and touch controls available during discovery and whenever Ember input is unavailable or not selected. An iframe can belong to any website. Test a real SDK handshake and input capability before enabling Ember mappings. Never disable input solely because `window.parent !== window` or because the game is disconnected from Ember. Use one mapping provider per physical input source to avoid duplicate actions. This choice does not replace the game-owned on-screen touch controls.
 - **Keep mobile on-screen controls game-owned.** A display virtual D-pad, joystick or touch button dispatches logical game actions directly inside the module. It never goes through Ember key mappings, keyboard-code translation or a second Ember-specific virtual pad. Ember mappings cover physical keyboards and physical gamepads, including those attached to a mobile device. Mobile touch controls may coexist with those mappings. Do not set `inputSettings:false` merely because the game offers touch controls.
+- **Reuse Ember’s chat and fullscreen interface.** Ember already provides a chat button, composer, history overlay and a fullscreen button around the module. When Ember chat is enabled, do not build a second chat panel, duplicate message list or another default chat/fullscreen toolbar inside the game. Implement the chat event/transport integration and publish into Ember’s existing UI. See **Ember-provided interface** below. On PC, recommend **Enter to open the existing Ember chat** as the default; forward Enter from a focused game iframe via `api.chat.open()` rather than creating another chat UI.
 - Give every declared action a short, player-facing `descriptor.controls[].label`. Follow **Writing input settings labels** below.
 - Default to participant-side local rendering for new multiplayer games, including 3D games. The host maintains authoritative state and each participant loads the game page and renders locally. Create invitations with `open-local`, connect guests with `join`, and implement WebRTC data channels for inputs, snapshots and game events. Use interpolation and input prediction where appropriate. Ember provides signaling, invitations, chat and input settings.
 - Propose screen-streaming Remote Play when the user explicitly requests it, when only the host can run the program or assets, or when adapting a host-only emulator or application whose state cannot reasonably be synchronized. Explain host render/encode load, participant bandwidth and video quality before choosing it. Low participant hardware capacity can justify streaming after discussing those tradeoffs. Use `open` and the built-in receiver for this mode.
@@ -65,7 +66,8 @@ console.log(launch.href);
 | `await api.toast.remove()` | Dismisses this module’s toast; resolves to whether one existed. |
 | `await api.notify(title, {body}?)` | Uses Ember’s notification pipeline and preferences, including history and toast fallback. No force, ID or tag options. |
 | `await api.screen.keepAwake(enabled)` | Sets this module’s keep-screen-awake preference. Returns `{enabled, supported}`; no server or room is required. Equivalent to `api.request("screen:keep-awake", {enabled})`. |
-| `api.chat.open()` | Opens the shared chat input when enabled. |
+| `await api.vibrate(pattern)` | Requests parent-device vibration: a duration in milliseconds or alternating vibration/pause durations. Returns a boolean. No server or room is required. Equivalent to `api.request("vibrate", {pattern})`. |
+| `api.chat.open()` | Opens Ember’s existing shared composer when enabled. Do not create a second input panel. |
 | `api.chat.publish(message)` | Displays one record in the host overlay. Forward separately to guests. |
 | `api.request("view:navigate", {url})` | Open an absolute HTTP(S) URL in a fresh Ember module frame. Credentials in URLs are rejected. |
 | `api.request("view:back")` | Return to the previous module in this navigation stack. |
@@ -83,6 +85,30 @@ Requests reject on error or timeout (20 seconds for open, 12 seconds otherwise).
 Connect the portal once on load. On a game link click, prevent the default navigation when connected and call `api.request("view:navigate", {url: link.href})`. When the portal runs standalone, keep the ordinary link. Direct iframe navigation to a different origin leaves the original frame source in place and can break both gamepad access and the SDK handshake.
 
 Ember retains the registered portal and server selection. Each destination starts a new SDK session. Save before navigation because the old frame, room and port are destroyed. Do not depend on the old page receiving the response during unload. A request to the current URL or a return without history yields false. Back and home reload the destination from its URL. The stack is in memory.
+
+## Ember-provided interface
+
+The Module tab and local-rendering participant component already provide shared UI outside the game iframe. Choose that UI by default when integrating an Ember module:
+
+| Feature | Provided by Ember | Module responsibility |
+| --- | --- | --- |
+| Shared chat | Chat button, message composer, send/history controls, received-message overlay and participation notices. Available after successfully opening/joining a room with `descriptor.chat: true`. | Enable chat in the room descriptor, handle `chat-send` and `chat-focus`, validate/relay messages and call `api.chat.publish()` for received records. Do not render the same chat a second time. |
+| Fullscreen | A fullscreen toggle around the module, subject to browser support. | Reuse it; a second default fullscreen button is unnecessary. If a game-specific menu must offer the action, delegate to `api.request("view:fullscreen")` or `api.request("view:enter-fullscreen")` from the user action. |
+
+`api.chat.open()` opens Ember's existing composer; it does not request a game-owned chat form. `api.chat.publish(record)` displays a record in the existing Ember overlay; it is not an instruction to create another message list. Chat being provided as UI does **not** mean game chat transport is automatic: implement the relay described in **Chat and names**. Local rendering uses the same UI ownership as screen streaming even though the game renders inside the iframe rather than into a shared video.
+
+When using Ember chat, hide any equivalent standalone-game chat panel and button while that integration is active. Do not instantiate fallback chat merely because room setup is still pending; enable the declared room chat and await `open`, `open-local` or `join`. If intentionally implementing a different, game-owned chat experience, opt out with `descriptor.chat: false` instead of displaying both interfaces. Preserve an appropriate standalone/other-site fallback when the Ember handshake is unavailable; iframe detection alone does not prove Ember is present.
+
+### PC: Enter opens chat by default
+
+Recommend **Enter to open chat** as the default desktop shortcut whenever the room's Ember chat is active. The chat button remains an alternative. Enter inside a focused game iframe does not bubble to Ember's parent window, so the module should handle that key in its own window and call the existing connection's `api.chat.open()`. Ember already handles Enter when focus is in its own page; do not forward synthetic keyboard events to the parent or add a second composer.
+
+- Enable this route only after a successful `open`, `open-local` or `join` with `descriptor.chat: true`. Do not intercept Enter while the room is still connecting or chat is unavailable.
+- Handle an unmodified Enter only when no input, textarea, select, editable region or textbox is focused. Ignore IME composition, repeated keydown events and events already handled by another control.
+- Consume the handled Enter once with `preventDefault()` and stop further game handling so it cannot also start a game, confirm a menu or trigger another action. Register one handler and remove it when the module is torn down.
+- Do not request chat again while opening or while `chat-focus.open` is true. While the composer has focus, leave Enter submission to Ember and suspend local game input. Restore gameplay when `chat-focus` closes; do not immediately reopen the composer on that same key press.
+
+Use Ember’s fullscreen API rather than calling `requestFullscreen()` on only the game canvas or iframe by default: page fullscreen keeps Ember's chat and other overlays in view. Pause/release local game controls while `chat-focus` is open and restore them when it closes. Mobile game-owned virtual controls remain the game's responsibility; they are not replaced by this shared chat/fullscreen toolbar.
 
 ## Descriptor and room result
 
@@ -512,7 +538,23 @@ await api.sensors.stop();
 
 `granted` means permission was accepted or no permission prompt was required. If no usable sample arrives within five seconds, Ember reports `unsupported`. Orientation events include `alpha, beta, gamma, absolute, screenAngle, timestamp` (parent performance clock in milliseconds) at up to 30Hz. Values are delivered only to the requesting module's MessagePort. Use a secure context, check capabilities and keep touch/pad controls available. Absolute compass heading and raw motion data are not requested by this API.
 
+Both the module iframe and local-rendering participant iframe delegate `accelerometer` and `gyroscope` permissions. A game may therefore request browser-supported acceleration/motion APIs directly; this does not extend `api.sensors.start` beyond orientation events. HTTPS and browser permission/user-gesture requirements still apply, and a restrictive upstream Permissions-Policy cannot be overridden by the iframe. See [MDN Sensor APIs](https://developer.mozilla.org/en-US/docs/Web/API/Sensor_APIs).
+
 Collection stops when the app switches away from Modules, the document is hidden, the module leaves its room, or the frame is replaced/destroyed. Explicitly request start again when the player resumes tilt control. Permissions already granted by the browser may be reused, while Ember still requires its own allow button. Multiple starts while pending/running reuse the existing request. Calibration and sensitivity belong to the game.
+
+## Vibration
+
+Use the parent bridge for haptic feedback instead of relying on `navigator.vibrate` inside a cross-origin iframe. This works independently of Ember controller bindings and server/room connections.
+
+```js
+const accepted = await api.vibrate([40, 50, 80]); // vibrate, pause, vibrate (ms)
+// accepted is request acceptance, not proof of physical vibration.
+await api.vibrate(0); // cancel this module's current request; [] also cancels
+```
+
+A pattern is an integer duration or an array of up to 32 integer durations, each 0–1000 ms, with at most 5000 ms total including pauses. Invalid requests reject. A browser that lacks or refuses vibration returns `false`; catch errors when running against older Ember versions. Use the updated downloadable SDK or the low-level `vibrate` request. Do not rely on vibration as the only feedback.
+
+Only the visible, active module can start vibration. Switching away, hiding the page, closing the session, replacing the iframe or disposing the module cancels its request. The browser still requires prior user interaction and may ignore vibration because of device support or system settings; Ember does not bypass those requirements. See [MDN Navigator.vibrate](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/vibrate).
 
 ## Keeping the screen awake
 
@@ -601,7 +643,7 @@ For a room invitation, encode the exact returned `room.joinUrls[0]` instead of i
 
 ## Chat and names
 
-Enable `descriptor.chat = true`. Ember draws chat over the video. Use `api.chat.open()` to request input. The host receives local `chat-send` events and guest `rp:data` messages containing `{type:"chat",text,name?}`. Validate and rate-limit submissions. Derive the sender slot from the connection. Publish exactly once to the host and relay to guests.
+Set `descriptor.chat = true` in the room descriptor. After room creation/join, Ember provides the chat button, composer, history and message overlay for both local rendering and screen streaming. Reuse this UI instead of rendering a second chat interface. Use `api.chat.open()` to open the existing composer. The host receives local `chat-send` events and guest `rp:data` messages containing `{type:"chat",text,name?}`. Validate and rate-limit submissions. Derive the sender slot from the connection. Publish exactly once to the host and relay to guests.
 
 ```js
 async function publishChat(api, slot, text, name) {
@@ -636,6 +678,7 @@ The optional module query `emberIsolation=credentialless` uses ephemeral storage
 ## Verification and troubleshooting
 
 - Test offline controls before opening a room. Verify built-in controls in a standalone tab and inside an unrelated iframe. Verify both providers inside Ember, including a failed handshake and a disconnected server. If the bridge times out, check iframe embedding, asset paths and compatible SDK versions.
+- Verify that Ember integration shows only one chat interface and uses Ember’s fullscreen control. Test Enter from a focused game iframe, composer open/close, focus release, message publication and the standalone fallback. Enter in a game text field or during IME composition must not open chat; a handled Enter must not also trigger gameplay. Do not count a missing in-game chat panel as a defect when Ember is providing it.
 - Test invite creation, late join and simultaneous guests. If discovery fails, verify the selected server's version endpoint from the parent browser. Avoid guessing a server from the module origin.
 - If guests join but see no video, inspect offer and answer order, generation, ICE state, outgoing video frames and the guest's first decoded frame. Confirm a lobby is being painted and the input channel is open before waiting for viewer-ready.
 - Test a held input during chat, tab changes, departure and reconnect. Verify that all controls release, the room can close and reopen, and no duplicate notices appear.
